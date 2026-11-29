@@ -1,6 +1,6 @@
-# API v2 设计草案（待审阅）
+# API v2 设计
 
-状态：草案（2026-11-23，小克起草，等 Akari 审阅）
+状态：Akari 2026-11-23 认可；第 7 节的问题按草案默认处理；实施计划见第 8 节（2026-11-29）
 关联：[ADR-0007](../adr/0007-speaker-owned-queue.md) 第 6 步；现行规范 [api_v1_spec.md](./api_v1_spec.md)
 
 ## 1. 为什么要重新设计
@@ -184,3 +184,43 @@ POST /api/v2/devices/{device_id}/play
 3. 歌单增删改要不要保留？Node-RED 和 WebUI 都没有用到，草案建议删除。
 4. 状态里的 `up_next` 显示几首？草案取音箱当前窗口里接下来的 5 首。
 5. ~~需要先拿到 Node-RED 的流程~~ 已确认（2026-11-29）：Node-RED 只用 `devices`、`play`、`control/stop` 三个接口，第 2 节“没有前端在用”的旧式接口都可以删。
+
+
+## 8. 实施计划（2026-11-29）
+
+第 6 节第 1 步再切成两片，每片单独测试、部署、实机验证后推送。
+
+### 8.1 第 1a 片：设备与播放（Node-RED 和 WebUI 播放用到的部分）
+
+新文件：
+
+- `xiaomusic/api/routers/v2.py`：第 4.1、4.2 节全部接口。注册方式与 v1 相同（`app.include_router(v2.router, tags=["API v2"], dependencies=[auth_dep])`），响应外壳复用 v1 的 `_api_ok` / 错误映射（`v1_shared`）。
+- `xiaomusic/api/models/v2.py`：请求体模型。`PlayV2Request {target?: str, playlist?: str, dry_run: bool = False}`，两者都缺时返回 400。`VolumeRequest {volume: 0..100}`，`PlayModeRequest {mode}`（`one | all | random | single | sequence`，沿用 v1 的 `_PLAY_MODE_HANDLERS`），`SleepTimerRequest {minutes >= 0}`。
+- `xiaomusic/playback/target_router.py`：第 5.1、5.2 节规则。尽量写成纯函数，曲库通过参数传入（查实体、查歌单成员、按名查找）：
+  - `jellyfin:…` / `local:…` → 在 `music_library.music_entities` 查实体；查不到返回 404。
+  - `online:…` → 在线插件引用（现有 `_online_plugin_reference_store`）。
+  - http(s) URL → **不在这里分类**：交给来源注册表现有的插件 `can_resolve` 顺序判断（视频网站、电台、Jellyfin 主机、直链已有实现）。
+  - 本地路径 / 文件名 → `local_library`。
+  - 其余 → 按歌名在曲库模糊查找，找不到返回 404。
+  - `playlist`：歌单不存在返回 404；`target` 不在歌单里返回 400（不静默改成单独播放）；只给 `playlist` 时从歌单记住的位置开始（`playlist2music`，没有则第一首）。
+  - 输出一个路由结果（来源提示、查询串、实体 ID、标题、歌单名），由外观层转成现有的 `MediaRequest` 交给 coordinator。**不改 coordinator 和设备层**。
+- 外观层新增 `play_target(device_id, route)` / `resolve_target(route)`，内部复用 `play` / `resolve` 现有的 `MediaRequest` 构造，v1 的 `play` 暂时保留。
+- 状态：`GET /devices/{id}/state` 把 `build_player_state_snapshot` 的结果映射成第 4.2 节的格式（只有一种写法）；`up_next` 取设备 `DispatchedQueue.names` 里当前索引之后的最多 5 首（单首下发时为 `[]`）。`/events` 复用 v1 `player/stream` 的订阅机制，只换事件体格式。
+- 返回第 5.3 节的路由结果：`source` 用实际选中的插件名，`mode` 由是否带歌单决定（`queue` / `single`）。
+
+测试：
+
+- `tests/test_target_router.py`：第 5.1、5.2 节每条规则一条用例（含三种错误）。
+- `tests/test_api_v2_*.py`：FastAPI TestClient，沿用 v1 接口测试的替身写法；覆盖每个接口的成功、校验失败、设备不存在。
+- 行为测试（`tests/behavior/`）：v2 播放歌单曲目 → 队列下发并跟随；v2 播放单独链接 → 单首、不续播旧歌单；v2 停止。
+- 现有 v1 测试全部保持通过（v1 本片不动）。
+
+验收：全量通过、行为测试连跑 3 次稳定；测试服实机用 v2 完成“歌单曲目播放 → 下一首 → 上一首 → 停止”和 Node-RED 那种 YouTube 播放 → 停止；部署避开 21:00–07:00。
+
+### 8.2 第 1b 片：曲库、来源、系统、登录与诊断
+
+第 4.3–4.5 节。大多是把现有处理函数挂到新路径、统一请求/响应格式；`PATCH /system/settings` 合并 `settings` 与 `settings/item`；`/diagnostics` 合并 `control/probe` 与 6 个 `debug/auth_*`。
+
+### 8.3 之后
+
+WebUI 切到 v2 → 改 Node-RED 两个函数节点（先问 Akari）→ 观察日志 → 删除 v1、旧式接口，以及随之不再需要的外部点播上下文登记和设备层 / coordinator 层两套重复的备用地址回退（ADR-0008 第 4 步）。
