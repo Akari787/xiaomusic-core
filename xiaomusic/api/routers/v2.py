@@ -317,13 +317,15 @@ def _state_projection(snapshot: dict[str, Any], xm: Any) -> dict[str, Any]:
     members = (
         library.get_playlist_items(playlist_name) if library and playlist_name else []
     )
+    index = _member_index(members, public_track)
+    # A one-off link (no playlist) leaves the device's fallback playlist
+    # ("全部") behind; a track that is not a member is not playing from it.
+    from_playlist = bool(playlist_name) and not (
+        public_track and members and index is None
+    )
     playlist = (
-        {
-            "name": playlist_name,
-            "index": _member_index(members, public_track),
-            "length": len(members),
-        }
-        if playlist_name
+        {"name": playlist_name, "index": index, "length": len(members)}
+        if from_playlist
         else None
     )
     state = str(snapshot.get("transport_state") or "idle")

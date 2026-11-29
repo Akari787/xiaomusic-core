@@ -207,6 +207,32 @@ async def favorites_remove(track_id: str):
     return await _call("favorites", run)
 
 
+def _library_hits(xm: Any, query: str, limit: int) -> list[dict[str, Any]]:
+    """Library tracks whose name contains every word of the query; the id is
+    the entity id that ``play`` accepts as target."""
+    library = getattr(xm, "music_library", None)
+    entities = getattr(library, "music_entities", None) or {}
+    words = [w for w in query.casefold().split() if w]
+    hits = []
+    for entity_id, record in list(entities.items()):
+        name = str(record.get("canonical_name") or "")
+        if record.get("media_type", "music") != "music" or not name:
+            continue
+        if all(w in name.casefold() for w in words):
+            extra = record.get("extra") or {}
+            hits.append(
+                {
+                    "id": str(entity_id),
+                    "title": name,
+                    "artist": str(extra.get("artist") or ""),
+                    "source": str(record.get("source") or "") or None,
+                }
+            )
+            if len(hits) >= limit:
+                break
+    return hits
+
+
 @router.get("/search")
 async def search(
     q: str = Query(""),
@@ -214,25 +240,43 @@ async def search(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
 ):
+    """Library matches first (first page only), then online plugin hits."""
+
     async def run():
+        rid = _next_request_id(None)
+        query = q.strip()
+        if not query:
+            return _fail(400, "q is required", rid, "search")
+        items = (
+            _library_hits(_get_xiaomusic(), query, limit)
+            if page == 1 and plugin == "all"
+            else []
+        )
         out = await v1.api_v1_search_online(
-            keyword=q, plugin=plugin, page=page, limit=limit
+            keyword=query, plugin=plugin, page=page, limit=limit
         )
         if out.get("code") != 0:
+            # Online search is optional (no plugin installed is normal).
+            if items:
+                return _api_ok({"items": items, "total": len(items)}, request_id=rid)
             return out
-        items = []
+        online = []
         for raw in (out.get("data") or {}).get("items") or []:
             ref = raw.get("play_reference") or {}
-            items.append(
+            online.append(
                 {
                     # Playable items carry an id that /play accepts as target.
                     "id": f"online:{ref['query']}" if ref.get("query") else None,
                     "title": raw.get("title") or raw.get("name") or "",
                     "artist": raw.get("artist") or "",
+                    "source": "online",
                 }
             )
-        total = (out.get("data") or {}).get("total", len(items))
-        return _api_ok({"items": items, "total": total}, request_id=out["request_id"])
+        total = (out.get("data") or {}).get("total", len(online))
+        return _api_ok(
+            {"items": items + online, "total": len(items) + int(total or 0)},
+            request_id=rid,
+        )
 
     return await _call("search", run)
 

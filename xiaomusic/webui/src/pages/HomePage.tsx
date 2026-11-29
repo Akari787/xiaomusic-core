@@ -67,6 +67,8 @@ type Device = {
 
 type OnlineSearchItem = OnlineSearchItemData;
 
+const SEARCH_SOURCE_LABELS: Record<string, string> = { jellyfin: "Jellyfin", local: "本地" };
+
 export type PendingSelection = {
   playlist: string | null;
   trackId: string | null;
@@ -1533,6 +1535,19 @@ export function HomePage() {
     }
   }, [activeDid, settingData]);
 
+  // The server state carries the device's play mode; follow it so a change
+  // made elsewhere (another page, Node-RED) shows up here too.
+  const serverPlayMode = serverState?.play_mode;
+  useEffect(() => {
+    if (!serverPlayMode || switchingPlayMode) {
+      return;
+    }
+    const index = PLAY_MODES.findIndex((m) => m.value === serverPlayMode);
+    if (index >= 0) {
+      setPlayModeIndex(index);
+    }
+  }, [serverPlayMode, switchingPlayMode]);
+
   function requireDid(): boolean {
     if (activeDid) {
       return true;
@@ -2401,6 +2416,7 @@ export function HomePage() {
               >
                 {title}
                 {it.artist ? ` - ${String(it.artist)}` : ""}
+                {it.source && SEARCH_SOURCE_LABELS[it.source] ? `（${SEARCH_SOURCE_LABELS[it.source]}）` : ""}
                 {!it.id ? "（暂无正式播放引用）" : ""}
               </button>
             );

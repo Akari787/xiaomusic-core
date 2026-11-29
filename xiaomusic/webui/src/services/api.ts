@@ -159,12 +159,14 @@ export interface LibraryPlaylistsData {
   playlists: Record<string, PlaylistItem[]>;
 }
 
-/** An online search hit; `id` is a play target, null when not playable. */
+/** A search hit (library first, then online); `id` is a play target, null when not playable. */
 export interface OnlineSearchItemData {
   id: string | null;
   title?: string;
   name?: string;
   artist?: string;
+  /** jellyfin / local for library tracks, online for plugin hits. */
+  source?: string | null;
 }
 
 export interface OnlineSearchData {

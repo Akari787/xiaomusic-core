@@ -166,9 +166,50 @@ def test_search_ids_are_play_targets(env, monkeypatch):
 
     monkeypatch.setattr(v2_system.v1, "api_v1_search_online", online)
     data = client.get("/api/v2/search", params={"q": "lemon"}).json()["data"]
-    assert data["items"][0] == {"id": "online:tok1", "title": "Lemon", "artist": "米津"}
+    assert data["items"][0] == {
+        "id": "online:tok1",
+        "title": "Lemon",
+        "artist": "米津",
+        "source": "online",
+    }
     assert data["items"][1]["id"] is None
     assert data["total"] == 2
+
+
+def test_search_lists_library_tracks_first(env, monkeypatch):
+    client, _, xm = env
+    xm.music_library.music_entities = {
+        "jellyfin:lemon": {
+            "canonical_name": "米津玄師 - Lemon",
+            "source": "jellyfin",
+            "media_type": "music",
+            "extra": {"artist": "米津玄師"},
+        },
+        "local:/m/a.mp3": {
+            "canonical_name": "A",
+            "source": "local",
+            "media_type": "music",
+        },
+        "radio:x": {"canonical_name": "Lemon FM", "media_type": "radio"},
+    }
+
+    async def no_plugins(keyword, plugin, page, limit, request_id=None):
+        return {"code": 10000, "message": "no plugin", "data": {}, "request_id": "r"}
+
+    monkeypatch.setattr(v2_system.v1, "api_v1_search_online", no_plugins)
+    body = client.get("/api/v2/search", params={"q": "LEMON 米津"}).json()
+    assert body["code"] == 0
+    assert body["data"]["items"] == [
+        {
+            "id": "jellyfin:lemon",
+            "title": "米津玄師 - Lemon",
+            "artist": "米津玄師",
+            "source": "jellyfin",
+        }
+    ]
+    # Without library hits the online failure is reported as before.
+    assert client.get("/api/v2/search", params={"q": "zzz"}).json()["code"] == 10000
+    assert client.get("/api/v2/search", params={"q": " "}).status_code == 400
 
 
 def test_sources_toggle_and_validation(env, monkeypatch):

@@ -188,10 +188,25 @@ def test_playlist_index_is_library_position_not_dispatch_position():
     assert [t["title"] for t in state["up_next"]] == ["E", "A", "B"]
 
 
-def test_playlist_index_falls_back_to_title_and_none_when_absent():
+def test_playlist_index_falls_back_to_title():
     xm, _player = _environment()
     snapshot = _snapshot()
     snapshot["track"] = {"title": "B", "source": "local_library"}
     assert v2._state_projection(snapshot, xm)["playlist"]["index"] == 3
-    snapshot["track"] = {"title": "not in list", "source": "direct_url"}
-    assert v2._state_projection(snapshot, xm)["playlist"]["index"] is None
+
+
+def test_one_off_link_reports_no_playlist():
+    """A single link leaves the device's fallback playlist ("全部") behind;
+    the state must not claim the link plays from it."""
+    xm, _player = _environment()
+    snapshot = _snapshot()
+    snapshot["track"] = {
+        "id": "https://youtu.be/x",
+        "title": "x",
+        "source": "site_media",
+    }
+    snapshot["context"] = {"name": "全部", "current_index": -1}
+    assert v2._state_projection(snapshot, xm)["playlist"] is None
+    # With nothing playing the selected playlist is still reported.
+    snapshot["track"] = None
+    assert v2._state_projection(snapshot, xm)["playlist"]["name"] == "全部"
