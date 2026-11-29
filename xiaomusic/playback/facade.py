@@ -30,6 +30,7 @@ from xiaomusic.playback.runtime_state import (
     PlaybackRuntimeState,
     TrackReference,
 )
+from xiaomusic.playback.target_router import TargetRoute
 from xiaomusic.security.redaction import redact_text
 
 LOG = logging.getLogger("xiaomusic.playback.facade")
@@ -751,6 +752,65 @@ class PlaybackFacade:
             },
             "extra": {},
         }
+
+    @staticmethod
+    def _target_options(route: TargetRoute) -> PlayOptions:
+        """Adapt a validated v2 target to the existing media request options."""
+        context_hint = (
+            {"context_type": "playlist", "context_id": route.playlist, "context_name": route.playlist}
+            if route.playlist else None
+        )
+        return PlayOptions(
+            source_payload=route.source_payload or None,
+            context_hint=context_hint,
+            title=route.title,
+            media_id=route.entity_id,
+        )
+
+    @staticmethod
+    def _target_result(route: TargetRoute, output: dict[str, Any], *, accepted: bool) -> dict[str, Any]:
+        actual = str(output.get("source_plugin") or "")
+        public_source = {
+            "local_library": "local", "direct_url": "direct", "online_plugin": "online"
+        }.get(actual, actual)
+        media = output.get("media") or {}
+        return {
+            "accepted": accepted,
+            "source": public_source,
+            "mode": route.mode,
+            "track": {
+                "id": route.entity_id or str(media.get("media_id") or ""),
+                "title": route.title or str(media.get("title") or ""),
+            },
+            "playlist": {"name": route.playlist} if route.playlist else None,
+        }
+
+    async def play_target(
+        self, device_id: str, route: TargetRoute, *, request_id: str | None = None
+    ) -> dict[str, Any]:
+        """Dispatch a validated target through the v1-compatible play chain."""
+        out = await self.play(
+            device_id=device_id,
+            query=route.query,
+            source_hint=route.source_hint,
+            options=self._target_options(route),
+            request_id=request_id,
+        )
+        outcome = (out.get("extra") or {}).get("playback_outcome") or {}
+        accepted = bool(outcome.get("accepted", True)) if isinstance(outcome, dict) else True
+        return self._target_result(route, out, accepted=accepted)
+
+    async def resolve_target(
+        self, route: TargetRoute, *, request_id: str | None = None
+    ) -> dict[str, Any]:
+        """Resolve the same target without issuing a speaker command."""
+        out = await self.resolve(
+            query=route.query,
+            source_hint=route.source_hint,
+            options=self._target_options(route),
+            request_id=request_id,
+        )
+        return self._target_result(route, out, accepted=False)
 
     async def stop(
         self, device_id: str, request_id: str | None = None

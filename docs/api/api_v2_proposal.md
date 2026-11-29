@@ -141,8 +141,7 @@ POST /api/v2/devices/{device_id}/play
 3. URL：
    - 主机是配置的 Jellyfin → Jellyfin
    - YouTube、Bilibili 等视频网站 → 视频中转（yt-dlp）
-   - `.m3u8` / `.m3u` 或电台地址 → 电台
-   - 其他 http(s) → 直链
+   - `.m3u8` / `.m3u` 及其他未被已有来源插件识别的 http(s) 地址 → 直链；电台分类以后单独实现
 4. 本地路径或文件名 → 本地曲库
 5. 以上都不是 → 当作歌名在曲库里查找（模糊匹配），找不到返回错误
 
@@ -199,7 +198,7 @@ POST /api/v2/devices/{device_id}/play
 - `xiaomusic/playback/target_router.py`：第 5.1、5.2 节规则。尽量写成纯函数，曲库通过参数传入（查实体、查歌单成员、按名查找）：
   - `jellyfin:…` / `local:…` → 在 `music_library.music_entities` 查实体；查不到返回 404。
   - `online:…` → 在线插件引用（现有 `_online_plugin_reference_store`）。
-  - http(s) URL → **不在这里分类**：交给来源注册表现有的插件 `can_resolve` 顺序判断（视频网站、电台、Jellyfin 主机、直链已有实现）。
+  - http(s) URL → **不在这里分类**：交给来源注册表现有的插件 `can_resolve` 顺序判断（视频网站、Jellyfin 主机、直链）。`.m3u8` / `.m3u` 当前归直链；电台分类以后单独实现。
   - 本地路径 / 文件名 → `local_library`。
   - 其余 → 按歌名在曲库模糊查找，找不到返回 404。
   - `playlist`：歌单不存在返回 404；`target` 不在歌单里返回 400（不静默改成单独播放）；只给 `playlist` 时从歌单记住的位置开始（`playlist2music`，没有则第一首）。
