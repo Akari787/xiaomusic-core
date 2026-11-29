@@ -801,9 +801,10 @@ async def test_snapshot_token_is_plain_dict():
     tk = st["token"]
     assert isinstance(tk, dict)
     assert not isinstance(tk, LifecycleToken)
-    assert "queue_session_id" in tk
-    assert "command_generation" in tk
-    assert "track_attempt_id" in tk
+    assert tk == {
+        "command_generation": token.command_generation,
+        "play_session_id": token.play_session_id,
+    }
 
     gate.set()
     await _wait_done(d)

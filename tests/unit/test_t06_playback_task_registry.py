@@ -23,6 +23,7 @@ import pytest
 from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
 from xiaomusic.playback.runtime_state import (
+    LifecycleToken,
     PlaybackPhase,
     PlaybackRuntimeState,
 )
@@ -34,8 +35,8 @@ from xiaomusic.playback.task_registry import (
     TaskKind,
 )
 
-G0 = TaskGeneration(1, 1, 1, 1)
-G1 = TaskGeneration(1, 1, 2, 2)
+G0 = TaskGeneration(1, 1)
+G1 = TaskGeneration(2, 2)
 
 _TIMEOUT = 5.0
 
@@ -282,9 +283,7 @@ def real_device():
 
     d._runtime_state = PlaybackRuntimeState(
         phase=PlaybackPhase.PLAYING,
-        queue_session_id=1,
         command_generation=1,
-        track_attempt_id=1,
     )
 
     d._playback_tasks = PlaybackTaskRegistry()
@@ -411,7 +410,7 @@ async def test_i_stop_cancels_pending_failure_retry(real_device):
 
     d._runtime_state = PlaybackRuntimeState(
         phase=PlaybackPhase.DISPATCHING,
-        queue_session_id=1, command_generation=1, track_attempt_id=1,
+        command_generation=1,
     )
     token = d._capture_lifecycle_token()
     await d._handle_play_failure(
@@ -450,7 +449,7 @@ async def test_j_stop_during_fast_stop_no_self_cancel_final_stopped(real_device)
     d = real_device
     d._runtime_state = PlaybackRuntimeState(
         phase=PlaybackPhase.PLAYING,
-        queue_session_id=1, command_generation=1, track_attempt_id=1,
+        command_generation=1,
     )
     fast_release = asyncio.Event()
     fast_entered = asyncio.Event()
@@ -597,6 +596,12 @@ async def test_n_real_device_close_zero_pending(real_device):
 def test_scope_stop_timer_not_in_attempt_or_session():
     assert TaskKind.STOP_TIMER not in ATTEMPT_SCOPED_KINDS
     assert TaskKind.STOP_TIMER not in SESSION_SCOPED_KINDS
+
+
+def test_task_generation_defaults_to_token_play_session():
+    token = LifecycleToken(command_generation=3, play_session_id=7)
+    assert TaskGeneration.from_token(token) == TaskGeneration(3, 7)
+    assert TaskGeneration.from_token(token, session_id=9) == TaskGeneration(3, 9)
 
 
 def test_attempt_kinds_complete():

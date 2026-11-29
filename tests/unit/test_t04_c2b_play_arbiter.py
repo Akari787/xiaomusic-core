@@ -162,7 +162,7 @@ def _make_device() -> XiaoMusicDevice:
 def _make_playing_device() -> XiaoMusicDevice:
     """Create device in PLAYING phase via real wrapper chain."""
     d = _make_device()
-    d._start_queue_session(updated_at=time.time())
+    d._bump_play_session("test_playing")
     desired = TrackReference(
         entity_id="e1", display_name="test-song", source="test",
     )

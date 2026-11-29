@@ -20,18 +20,14 @@ from xiaomusic.playback.runtime_state import (
     begin_resolve,
     begin_stop,
     begin_switch,
-    begin_track_attempt,
     capture_token,
-    check_stale_attempt,
+    check_stale,
     check_stale_command,
-    check_stale_queue,
-    check_stale_strict,
     clear_state,
     complete_stop,
     confirm_failed,
     confirm_playing,
     follow_track,
-    new_queue_session,
     next_command,
     report_failure,
     update_observation,
@@ -423,97 +419,45 @@ def test_confirm_playing_resets_degraded():
 # ── lifecycle counters ────────────────────────────────────────────────
 
 
-def _playing_with_ids(q=0, c=0, a=0):
-    return PlaybackRuntimeState(
-        phase=PlaybackPhase.PLAYING,
-        queue_session_id=q,
-        command_generation=c,
-        track_attempt_id=a,
-    )
+def _playing_with_command(c=0):
+    return PlaybackRuntimeState(phase=PlaybackPhase.PLAYING, command_generation=c)
 
 
-def test_queue_session_id_is_monotonic():
-    s = new_queue_session(_idle_state(), updated_at=1.0)
-    assert s.queue_session_id == 1
-    s2 = new_queue_session(s, updated_at=2.0)
-    assert s2.queue_session_id == 2
-
-
-def test_queue_different_from_initial():
-    s = new_queue_session(_idle_state(), updated_at=1.0)
-    # initial idle has queue=0, after new_queue_session it's 1
-    assert s.queue_session_id == 1
-
-
-def test_clear_state_does_not_reset_ids():
-    s = PlaybackRuntimeState(phase=PlaybackPhase.STOPPED, queue_session_id=5, command_generation=3, track_attempt_id=7)
+def test_clear_state_does_not_reset_command_generation():
+    s = PlaybackRuntimeState(phase=PlaybackPhase.STOPPED, command_generation=3)
     s2 = clear_state(s, updated_at=1.0)
-    assert s2.queue_session_id == 5
     assert s2.command_generation == 3
-    assert s2.track_attempt_id == 7
 
 
-def test_new_play_increments_queue_and_command():
-    """New /play: queue+1, command+1."""
-    s = _idle_state()
-    s = new_queue_session(s, updated_at=1.0)
-    s = next_command(s, updated_at=1.0)
-    assert s.queue_session_id == 1 and s.command_generation == 1 and s.track_attempt_id == 0
-    s = begin_track_attempt(s, updated_at=1.0)
-    assert s.track_attempt_id == 1
+def test_next_command_increments_generation():
+    s = next_command(_playing_with_command(c=1), updated_at=1.0)
+    assert s.command_generation == 2
 
 
-def test_same_queue_next_increments_command_and_attempt():
-    """Same queue next: queue stays, command+1, attempt+1."""
-    s = _playing_with_ids(q=1, c=1, a=1)
-    s = next_command(s, updated_at=1.0)
-    s = begin_track_attempt(s, updated_at=1.0)
-    assert s.queue_session_id == 1 and s.command_generation == 2 and s.track_attempt_id == 2
+def test_stale_guard_true_when_command_or_session_changes():
+    s1 = _playing_with_command(c=1)
+    token = capture_token(s1, play_session_id=4)
+    assert check_stale(replace(s1, command_generation=2), token, play_session_id=4)
+    assert check_stale(s1, token, play_session_id=5)
 
 
-def test_stop_increments_command_only():
-    s = _playing_with_ids(q=1, c=1, a=1)
-    s = next_command(s, updated_at=1.0)
-    assert s.queue_session_id == 1 and s.command_generation == 2 and s.track_attempt_id == 1
+def test_stale_guard_false_when_both_match():
+    s1 = _playing_with_command(c=1)
+    token = capture_token(s1, play_session_id=4)
+    assert not check_stale(s1, token, play_session_id=4)
 
 
-def test_retry_is_new_attempt():
-    """Retry: new attempt, command policy TBD."""
-    s = _playing_with_ids(q=1, c=1, a=1)
-    s = begin_track_attempt(s, updated_at=1.0)
-    assert s.track_attempt_id == 2
-
-
-def test_strict_stale_guard_true_when_any_differs():
-    s1 = _playing_with_ids(q=1, c=1, a=1)
-    token = capture_token(s1)
-    s2 = replace(s1, queue_session_id=2)
-    assert check_stale_strict(s2, token)
-    s3 = replace(s1, command_generation=2)
-    assert check_stale_strict(s3, token)
-    s4 = replace(s1, track_attempt_id=2)
-    assert check_stale_strict(s4, token)
-
-
-def test_strict_stale_guard_false_when_all_match():
-    s1 = _playing_with_ids(q=1, c=1, a=1)
-    token = capture_token(s1)
-    assert not check_stale_strict(s1, token)
-
-
-def test_single_guards_check_only_own_dimension():
-    s1 = _playing_with_ids(q=1, c=1, a=1)
-    token = capture_token(s1)
-    s2 = replace(s1, queue_session_id=2)
-    assert check_stale_queue(s2, token)
-    assert not check_stale_command(s2, token)
-    assert not check_stale_attempt(s2, token)
+def test_command_guard_ignores_session_change():
+    s1 = _playing_with_command(c=1)
+    token = capture_token(s1, play_session_id=4)
+    assert not check_stale_command(s1, token)
+    assert check_stale(s1, token, play_session_id=5)
 
 
 def test_stale_is_not_failed_phase():
     """Stale guard returning True does not change phase to FAILED."""
-    s1 = _playing_with_ids(q=1, c=1, a=1)
-    token = capture_token(s1)
+    s1 = _playing_with_command(c=1)
+    token = capture_token(s1, play_session_id=4)
     s2 = replace(s1, command_generation=2)
     assert check_stale_command(s2, token)
     assert s2.phase == PlaybackPhase.PLAYING  # phase unchanged
@@ -533,9 +477,7 @@ def _rich_state(phase: PlaybackPhase) -> PlaybackRuntimeState:
         last_device_observation=DeviceObservation(status=1, volume=30, observed_at=90.0),
         updated_at=99.0,
         transition_reason="previous-action",
-        queue_session_id=7,
         command_generation=13,
-        track_attempt_id=5,
     )
 
 
@@ -552,9 +494,7 @@ def _assert_common_fields(s: PlaybackRuntimeState, new_track: TrackReference, ex
     assert s.failure.reason == "prev-err"
     assert s.updated_at == 200.0
     assert s.transition_reason == "begin_play_request"
-    assert s.queue_session_id == 7
     assert s.command_generation == 13
-    assert s.track_attempt_id == 5
 
 
 _new_track = _tr("e-new", "new-track", "jellyfin")
@@ -635,14 +575,11 @@ def test_begin_play_request_preserves_failure():
         assert s2.failure.count == 2, f"failure count changed from {phase.value}"
 
 
-def test_begin_play_request_ids_unchanged():
-    """queue_session_id / command_generation / track_attempt_id are unchanged."""
+def test_begin_play_request_command_generation_unchanged():
     for phase in _RESOLVING_PHASES + _SWITCHING_PHASES:
         s = _rich_state(phase)
         s2 = begin_play_request(s, desired_track=_new_track, updated_at=200.0)
-        assert s2.queue_session_id == 7, f"queue_session_id changed from {phase.value}"
         assert s2.command_generation == 13, f"command_generation changed from {phase.value}"
-        assert s2.track_attempt_id == 5, f"track_attempt_id changed from {phase.value}"
 
 
 # ── begin_play_dispatch ───────────────────────────────────────────────
@@ -672,9 +609,7 @@ def test_begin_play_dispatch_success(phase: PlaybackPhase):
     assert s2.expected_end_at == s.expected_end_at
     assert s2.failure is s.failure
     assert s2.last_device_observation is s.last_device_observation
-    assert s2.queue_session_id == s.queue_session_id
     assert s2.command_generation == s.command_generation
-    assert s2.track_attempt_id == s.track_attempt_id
 
 
 @pytest.mark.parametrize("phase", _OTHER_8_PHASES)
@@ -720,9 +655,7 @@ def test_begin_play_dispatch_preserves_all_fields():
     assert s2.failure.count == 2
     assert s2.last_device_observation is s.last_device_observation
     assert s2.last_device_observation.status == 1
-    assert s2.queue_session_id == 7
     assert s2.command_generation == 13
-    assert s2.track_attempt_id == 5
 
 
 def test_follow_track_replaces_track_and_keeps_lifecycle_counters():
@@ -731,16 +664,14 @@ def test_follow_track_replaces_track_and_keeps_lifecycle_counters():
         desired_track=_tr("e1", "a"),
         confirmed_track=_tr("e1", "a"),
         expected_end_at=50.0,
-        queue_session_id=3,
         command_generation=7,
-        track_attempt_id=2,
     )
     s2 = follow_track(s, track=_tr("e2", "b"), updated_at=9.0)
     assert s2.phase == PlaybackPhase.PLAYING
     assert s2.confirmed_track == _tr("e2", "b")
     assert s2.desired_track == _tr("e2", "b")
     assert s2.expected_end_at is None
-    assert (s2.queue_session_id, s2.command_generation, s2.track_attempt_id) == (3, 7, 2)
+    assert s2.command_generation == 7
     assert s2.transition_reason == "follow_track"
 
 

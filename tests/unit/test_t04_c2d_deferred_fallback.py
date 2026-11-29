@@ -433,14 +433,14 @@ async def test_C_explicit_false_fallback_triggered():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Device D: direct allNone → fallback success, q/c=1 a=2, URL order, callback
+# Device D: direct allNone → fallback success, c/sid=1, URL order, callback
 # ══════════════════════════════════════════════════════════════════════════════
 
 
 @pytest.mark.asyncio
 async def test_D_direct_allnone_fallback_success():
     """Direct group_player_play returns [None]; fallback returns [{'ok':1}].
-    q=1 c=1 a=2.  URL order: direct first, fallback second.
+    c=1 sid=1. URL order: direct first, fallback second.
     on_external_url_play_started called with fallback token."""
 
     d = _make_device()
@@ -488,27 +488,27 @@ async def test_D_direct_allnone_fallback_success():
         # URL order
         assert called_urls == ["http://direct.mp3", "http://proxy.mp3"]
 
-        # q/c=1 a=2
+        # Direct and internal fallback share one command and play session.
         state = d.get_runtime_state()
-        assert state.queue_session_id == 1
         assert state.command_generation == 1
-        assert state.track_attempt_id == 2
+        assert d._play_session_id == 1
 
-        # Callback called with correct token
+        # Callback carries the current dispatch identity.
         assert started_token is not None
-        assert started_token.track_attempt_id == 2
+        assert started_token.command_generation == 1
+        assert started_token.play_session_id == d._play_session_id
     finally:
         await d.close_command_arbiter()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Device E: direct success, a=1, no fallback
+# Device E: direct success, one session, no fallback
 # ══════════════════════════════════════════════════════════════════════════════
 
 
 @pytest.mark.asyncio
-async def test_E_direct_success_a1_no_fallback():
-    """Direct dispatch succeeds immediately.  a=1, no fallback call."""
+async def test_E_direct_success_one_session_no_fallback():
+    """Direct dispatch succeeds immediately: one session, no fallback call."""
 
     d = _make_device()
     called_urls: list[str] = []
@@ -538,20 +538,19 @@ async def test_E_direct_success_a1_no_fallback():
         await asyncio.wait_for(done.wait(), timeout=5.0)
 
         assert called_urls == ["http://direct.mp3"]
-        state = d.get_runtime_state()
-        assert state.track_attempt_id == 1
+        assert d._play_session_id == 1
     finally:
         await d.close_command_arbiter()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Device F: direct raise → fallback success, a=2
+# Device F: direct raise → fallback success, same session
 # ══════════════════════════════════════════════════════════════════════════════
 
 
 @pytest.mark.asyncio
-async def test_F_direct_raise_fallback_success_a2():
-    """Direct group_player_play raises; fallback succeeds.  a=2."""
+async def test_F_direct_raise_fallback_success_same_session():
+    """Direct group_player_play raises; fallback succeeds in the same session."""
 
     d = _make_device()
     called_urls: list[str] = []
@@ -583,8 +582,7 @@ async def test_F_direct_raise_fallback_success_a2():
         await asyncio.wait_for(fallback_done.wait(), timeout=5.0)
 
         assert called_urls == ["http://direct.mp3", "http://proxy.mp3"]
-        state = d.get_runtime_state()
-        assert state.track_attempt_id == 2
+        assert d._play_session_id == 1
     finally:
         await d.close_command_arbiter()
 

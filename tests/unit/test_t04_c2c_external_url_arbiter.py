@@ -2,7 +2,7 @@
 
 Tests A-J validate: fast accepted receipt, latest-wins URL dispatch,
 barrier semantics (STOP before/after external), manual navigation
-invalidation, legacy compatibility, single c/q/a bump, exception
+invalidation, legacy compatibility, command/session bumps, exception
 handling, payload safety, context-aware same-command reuse.
 
 Deterministic coordination via asyncio.Event + wait_for.
@@ -186,7 +186,7 @@ def _make_device() -> XiaoMusicDevice:
 def _make_playing_device() -> XiaoMusicDevice:
     """Create device in PLAYING phase via real wrapper chain."""
     d = _make_device()
-    d._start_queue_session(updated_at=time.time())
+    d._bump_play_session(reason="test_playing_setup")
     desired = TrackReference(
         entity_id="e1", display_name="test-song", source="test",
     )
@@ -355,7 +355,7 @@ async def test_A_blocked_physical_fast_accepted():
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# Test B: three rapid submits with different contexts → c+3, q+1, a+1
+# Test B: three rapid submits with different contexts → c+3, sid+1
 # ══════════════════════════════════════════════════════════════════════════
 
 
@@ -363,7 +363,7 @@ async def test_A_blocked_physical_fast_accepted():
 async def test_B_rapid_external_different_contexts():
     """Three rapid submit_external_url_play with different contexts:
     only the latest URL is physically dispatched.  c increments 3 times,
-    but q+1 and a+1 only once (latest-wins single dispatch)."""
+    but sid advances only once (latest-wins single dispatch)."""
     d = _make_device()
 
     executed_urls: list[str] = []
@@ -378,8 +378,7 @@ async def test_B_rapid_external_different_contexts():
 
     try:
         c0 = d.get_runtime_state().command_generation
-        q0 = d.get_runtime_state().queue_session_id
-        a0 = d.get_runtime_state().track_attempt_id
+        sid0 = d._play_session_id
 
         r1 = await d.submit_external_url_play(url="http://x.com/1.mp3", context={"id": "ctx1"})
         c_after_1 = d.get_runtime_state().command_generation
@@ -399,9 +398,8 @@ async def test_B_rapid_external_different_contexts():
         await asyncio.wait_for(exec_done.wait(), timeout=5.0)
         # Only the latest URL is dispatched
         assert executed_urls == ["http://x.com/3.mp3"]
-        # q +1 and a +1 from the single physical dispatch
-        assert d.get_runtime_state().queue_session_id == q0 + 1
-        assert d.get_runtime_state().track_attempt_id == a0 + 1
+        # One new play session for the single physical dispatch.
+        assert d._play_session_id == sid0 + 1
     finally:
         await d.close_command_arbiter()
 
@@ -414,7 +412,7 @@ async def test_B_rapid_external_different_contexts():
 @pytest.mark.asyncio
 async def test_B2_same_context_two_attempts():
     """Same context dict with two successful XiaoMusic.play_url calls.
-    q=1, c=1, a=2 — same lifecycle context, two attempts."""
+    c=1, sid=2 — same lifecycle context, two sequential dispatches."""
     from xiaomusic.xiaomusic import XiaoMusic
 
     xm2 = types.SimpleNamespace(
@@ -487,9 +485,8 @@ async def test_B2_same_context_two_attempts():
         await d.close_command_arbiter()
 
     s = d.get_runtime_state()
-    assert s.queue_session_id == 1
     assert s.command_generation == 1
-    assert s.track_attempt_id == 2
+    assert d._play_session_id == 2
     assert call_count == 2
 
 
@@ -712,30 +709,28 @@ async def test_F_legacy_play_and_external_latest_share_slot():
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# Test G: direct old on_external_url_play default still q/c each +1
+# Test G: direct old on_external_url_play default still c/sid each +1
 # ══════════════════════════════════════════════════════════════════════════
 
 
 @pytest.mark.asyncio
-async def test_G_direct_on_external_url_play_legacy_qc_bump():
-    """Direct call to on_external_url_play with default parameters
-    (command_already_accepted=False, manual_already_invalidated=False)
-    still bumps q and c each +1.  Legacy caller behavior preserved."""
+async def test_G_direct_on_external_url_play_legacy_c_sid_bump():
+    """Direct call with default parameters still bumps c and sid once each."""
     d = _make_device()
 
-    q0 = d.get_runtime_state().queue_session_id
+    sid0 = d._play_session_id
     c0 = d.get_runtime_state().command_generation
 
     token = await d.on_external_url_play(context={"title": "legacy"})
 
     assert token is not None
     assert isinstance(token, LifecycleToken)
-    assert d.get_runtime_state().queue_session_id == q0 + 1
+    assert d._play_session_id == sid0 + 1
     assert d.get_runtime_state().command_generation == c0 + 1
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# Test H: arbiter external path only c+1, q+1, a+1, no double
+# Test H: arbiter external path only c+1, sid+1, no double
 # ══════════════════════════════════════════════════════════════════════════
 
 
@@ -743,8 +738,8 @@ async def test_G_direct_on_external_url_play_legacy_qc_bump():
 async def test_H_arbiter_external_single_each_bump():
     """Through the arbiter path, submit_external_url_play bumps c+1
     only.  Then _execute_external_play_intent calls on_external_url_play
-    with command_already_accepted=True, which bumps q+1 but skips c.
-    group_player_play bumps a+1.  Total: c+1, q+1, a+1 — no double."""
+    with command_already_accepted=True, which bumps sid+1 but skips c.
+    Total: c+1, sid+1 — no double."""
     d = _make_device()
 
     exec_done = asyncio.Event()
@@ -758,8 +753,7 @@ async def test_H_arbiter_external_single_each_bump():
     d.group_player_play = _spy_group_player_play
 
     c0 = d.get_runtime_state().command_generation
-    q0 = d.get_runtime_state().queue_session_id
-    a0 = d.get_runtime_state().track_attempt_id
+    sid0 = d._play_session_id
 
     try:
         receipt = await d.submit_external_url_play(
@@ -770,22 +764,18 @@ async def test_H_arbiter_external_single_each_bump():
 
         # After submit: only c bumped
         c_after_submit = d.get_runtime_state().command_generation
-        q_after_submit = d.get_runtime_state().queue_session_id
-        a_after_submit = d.get_runtime_state().track_attempt_id
+        sid_after_submit = d._play_session_id
         assert c_after_submit == c0 + 1
-        assert q_after_submit == q0
-        assert a_after_submit == a0
+        assert sid_after_submit == sid0
 
         # Wait for physical dispatch
         await asyncio.wait_for(exec_done.wait(), timeout=5.0)
 
-        # After physical: q+1 and a+1
+        # After physical: one new play session, command still exactly +1.
         c_final = d.get_runtime_state().command_generation
-        q_final = d.get_runtime_state().queue_session_id
-        a_final = d.get_runtime_state().track_attempt_id
-        assert c_final == c0 + 1  # still exactly +1
-        assert q_final == q0 + 1
-        assert a_final == a0 + 1
+        sid_final = d._play_session_id
+        assert c_final == c0 + 1
+        assert sid_final == sid0 + 1
         assert group_urls == ["http://x.com/h.mp3"]
     finally:
         await d.close_command_arbiter()

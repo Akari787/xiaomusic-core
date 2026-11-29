@@ -134,7 +134,6 @@ def _make_device() -> XiaoMusicDevice:
 
 def _enter_dispatching(d: XiaoMusicDevice) -> LifecycleToken:
     """Transition from IDLE to DISPATCHING using real wrappers, return token."""
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -142,6 +141,7 @@ def _enter_dispatching(d: XiaoMusicDevice) -> LifecycleToken:
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     return d._capture_lifecycle_token()
 
@@ -219,7 +219,6 @@ async def test_B_five_consecutive_failures_degrades_without_double_count():
     d = _make_device()
 
     for i in range(5):
-        d._start_queue_session(updated_at=time.time())
         d._accept_command(updated_at=time.time())
         d._begin_runtime_play_request(
             desired_track=TrackReference(
@@ -227,6 +226,7 @@ async def test_B_five_consecutive_failures_degrades_without_double_count():
             ),
             updated_at=time.time(),
         )
+        d._bump_play_session(reason="dispatch")
         d._begin_runtime_play_dispatch(updated_at=time.time())
         token = d._capture_lifecycle_token()
 
@@ -267,9 +267,9 @@ async def test_C_elapsed_60s_marks_degraded_on_single_failure():
     assert d._degraded is True
 
 
-# ── Test D: stale (command/queue/attempt/sid) 四维参数化零写 ──────────
+# ── Test D: stale (command/sid) 二维参数化零写 ────────────────────────
 
-@pytest.mark.parametrize("mutation", ["command", "queue", "attempt", "sid"])
+@pytest.mark.parametrize("mutation", ["command", "sid"])
 @pytest.mark.asyncio
 async def test_D_stale_zero_writes(mutation: str):
     """Enter DISPATCHING, mutate one dimension, call _handle_play_failure.
@@ -287,13 +287,7 @@ async def test_D_stale_zero_writes(mutation: str):
     if mutation == "command":
         d._accept_command(updated_at=time.time())
         use_sid = d._play_session_id
-    elif mutation == "queue":
-        d._start_queue_session(updated_at=time.time())
-        use_sid = d._play_session_id
-    elif mutation == "attempt":
-        d._start_track_attempt(updated_at=time.time())
-        use_sid = d._play_session_id
-    else:  # sid — _bump_play_session does NOT change q/c/a
+    else:  # sid — _bump_play_session advances _play_session_id without changing command_generation
         d._bump_play_session(reason="sid_stale")
         use_sid = old_sid  # pass OLD sid to trigger sid mismatch
 
@@ -333,7 +327,6 @@ async def test_D6_stopped_phase_zero_writes():
     """STOPPED via real chain → _handle_play_failure → zero writes."""
     d = _make_device()
     # Real chain: IDLE → ... → PLAYING → STOPPING → STOPPED
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -341,6 +334,7 @@ async def test_D6_stopped_phase_zero_writes():
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     d._begin_runtime_confirmation(updated_at=time.time())
     d._confirm_runtime_playing(updated_at=time.time())
@@ -437,7 +431,6 @@ async def test_F1_mark_play_started_clears_all():
     runtime failure AND all legacy fields."""
     d = _make_device()
     # Build CONFIRMING with existing failure via real chain
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -445,10 +438,10 @@ async def test_F1_mark_play_started_clears_all():
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     d._report_runtime_failure(reason="err1", degraded=False, updated_at=time.time())
     # Re-enter active → CONFIRMING
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -456,6 +449,7 @@ async def test_F1_mark_play_started_clears_all():
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     d._begin_runtime_confirmation(updated_at=time.time())
     token = d._capture_lifecycle_token()
@@ -466,7 +460,6 @@ async def test_F1_mark_play_started_clears_all():
     d._play_fail_last_reason = "err1"
     d._degraded = False
     d._degraded_notified = False
-    d._play_session_id = 1
     d.is_playing = True
 
     # confirm_playing_for_attempt: enters PLAYING, clears runtime failure
@@ -497,8 +490,7 @@ async def test_F2_external_url_play_started_clears_all():
     d._degraded = False
     d._degraded_notified = False
 
-    # Now re-enter a new attempt in DISPATCHING
-    d._start_queue_session(updated_at=time.time())
+    # Now re-enter a new dispatch in DISPATCHING
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -506,9 +498,9 @@ async def test_F2_external_url_play_started_clears_all():
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="external_dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     token = d._capture_lifecycle_token()
-    d._play_session_id = 3
     d.is_playing = False
 
     # Call on_external_url_play_started
@@ -539,7 +531,6 @@ async def test_F3_stale_external_does_not_clear():
     leg_before = _snapshot_all_legacy(d)
 
     # Re-enter DISPATCHING
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -547,9 +538,9 @@ async def test_F3_stale_external_does_not_clear():
         ),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="external_dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     token = d._capture_lifecycle_token()
-    d._play_session_id = 5
 
     # Make token stale via command bump before calling
     d._accept_command(updated_at=time.time())
@@ -616,12 +607,12 @@ async def test_G2_stopped_stop_noop():
     """STOPPED → stop() → no-op (via real chain)."""
     d = _make_device()
     # Real chain to STOPPED
-    d._start_queue_session(updated_at=time.time())
     d._accept_command(updated_at=time.time())
     d._begin_runtime_play_request(
         desired_track=TrackReference(entity_id="e1", display_name="x", source="test"),
         updated_at=time.time(),
     )
+    d._bump_play_session(reason="dispatch")
     d._begin_runtime_play_dispatch(updated_at=time.time())
     d._begin_runtime_confirmation(updated_at=time.time())
     d._confirm_runtime_playing(updated_at=time.time())
@@ -659,7 +650,6 @@ async def test_runtime_legacy_count_always_match():
     d = _make_device()
 
     for i in range(1, 6):
-        d._start_queue_session(updated_at=time.time())
         d._accept_command(updated_at=time.time())
         d._begin_runtime_play_request(
             desired_track=TrackReference(
@@ -667,6 +657,7 @@ async def test_runtime_legacy_count_always_match():
             ),
             updated_at=time.time(),
         )
+        d._bump_play_session(reason="dispatch")
         d._begin_runtime_play_dispatch(updated_at=time.time())
         token = d._capture_lifecycle_token()
 

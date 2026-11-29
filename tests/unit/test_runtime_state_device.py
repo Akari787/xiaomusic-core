@@ -11,7 +11,7 @@ import types
 import pytest
 
 import xiaomusic.device_player as dp
-from tests.player_source import player_relpaths, player_source_file
+from tests.player_source import player_source_file
 from xiaomusic.config import Device
 from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
@@ -182,7 +182,7 @@ def test_runtime_state_writes_only_in_allowed_methods():
     with player_source_file() as f:
         tree = ast.parse(f.read())
 
-    LIFECYCLE_IDS = {"queue_session_id", "command_generation", "track_attempt_id"}
+    LIFECYCLE_IDS = {"command_generation"}
     ALLOWED_RS_METHODS = {"__init__", "_set_runtime_state"}
 
     class WriteChecker(ast.NodeVisitor):
@@ -213,7 +213,7 @@ def test_runtime_state_writes_only_in_allowed_methods():
                 if ctx not in ALLOWED_RS_METHODS:
                     self.violations.append((lineno, ctx, "_runtime_state"))
             elif target.attr in LIFECYCLE_IDS:
-                # Direct self.queue_session_id etc. NEVER allowed
+                # Direct self.command_generation writes are NEVER allowed
                 self.violations.append((lineno, ctx, target.attr))
 
         def visit_Assign(self, node):
@@ -288,49 +288,18 @@ def test_pause_stop_reducers_only_called_from_wrappers():
 
 # ── lifecycle wrapper tests ───────────────────────────────────────────
 
-def test_start_queue_session_increments_only_queue():
-    d = _make_device_via_new()
-    s_before = d.get_runtime_state()
-    s = d._start_queue_session(updated_at=1.0)
-    assert s.queue_session_id == s_before.queue_session_id + 1
-    assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
-
-
 def test_accept_command_increments_only_command():
     d = _make_device_via_new()
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     s = d._accept_command(updated_at=1.0)
     assert s.command_generation == s_before.command_generation + 1
-    assert s.queue_session_id == s_before.queue_session_id
-    assert s.track_attempt_id == s_before.track_attempt_id
-
-
-def test_start_track_attempt_increments_only_attempt_and_returns_token():
-    d = _make_device_via_new()
-    s_before = d.get_runtime_state()
-    token = d._start_track_attempt(updated_at=1.0)
-    s = d.get_runtime_state()
-    assert s.track_attempt_id == s_before.track_attempt_id + 1
-    assert s.queue_session_id == s_before.queue_session_id
-    assert s.command_generation == s_before.command_generation
-    # Token matches current state (captured after increment)
-    assert token.queue_session_id == s.queue_session_id
-    assert token.command_generation == s.command_generation
-    assert token.track_attempt_id == s.track_attempt_id
-
-
-def test_two_devices_independent_lifecycle():
-    d1 = _make_device_via_new("d1")
-    d2 = _make_device_via_new("d2")
-    d1._start_queue_session(updated_at=1.0)
-    assert d1.get_runtime_state().queue_session_id == 1
-    assert d2.get_runtime_state().queue_session_id == 0
+    assert d._play_session_id == sid_before
 
 
 def test_stale_true_after_any_change():
     d = _make_device_via_new()
-    token = d._start_track_attempt(updated_at=1.0)
+    token = d._capture_lifecycle_token()
     assert not d._is_lifecycle_token_stale(token)
     d._accept_command(updated_at=2.0)
     assert d._is_lifecycle_token_stale(token)
@@ -338,20 +307,18 @@ def test_stale_true_after_any_change():
 
 def test_capture_token_matches_current():
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
     token = d._capture_lifecycle_token()
     s = d.get_runtime_state()
-    assert token.queue_session_id == s.queue_session_id
+    assert token.play_session_id == d._play_session_id
     assert token.command_generation == s.command_generation
-    assert token.track_attempt_id == s.track_attempt_id
 
 
 # ── real-init lifecycle tests ─────────────────────────────────────────
 
 def test_real_init_full_lifecycle_sequence():
-    """Real init -queue→command→attempt: all three go 0-, token matches, stale after."""
+    """Real init: command acceptance and content dispatch advance separate counters."""
     xm = _fake_xm()
     dev = Device(
         did="d1", device_id="d1", hardware="OH2P", name="Test",
@@ -359,48 +326,35 @@ def test_real_init_full_lifecycle_sequence():
     )
     d = XiaoMusicDevice(xm, dev, group_name="g")
 
-    # Initial: all 0
-    s0 = d.get_runtime_state()
-    assert s0.queue_session_id == 0 and s0.command_generation == 0 and s0.track_attempt_id == 0
+    # Acceptance advances c without changing the speaker content.
+    assert d.get_runtime_state().command_generation == 0
+    assert d._play_session_id == 0
+    d._accept_command(updated_at=1.0)
+    assert d.get_runtime_state().command_generation == 1
+    assert d._play_session_id == 0
+    accepted_token = d._capture_lifecycle_token()
 
-    # Start queue session
-    d._start_queue_session(updated_at=1.0)
-    s1 = d.get_runtime_state()
-    assert s1.queue_session_id == 1 and s1.command_generation == 0 and s1.track_attempt_id == 0
-
-    # Accept command
-    d._accept_command(updated_at=2.0)
-    s2 = d.get_runtime_state()
-    assert s2.queue_session_id == 1 and s2.command_generation == 1 and s2.track_attempt_id == 0
-
-    # Start track attempt -get token
-    token = d._start_track_attempt(updated_at=3.0)
-    s3 = d.get_runtime_state()
-    assert s3.queue_session_id == 1 and s3.command_generation == 1 and s3.track_attempt_id == 1
-    assert token.queue_session_id == 1 and token.command_generation == 1 and token.track_attempt_id == 1
+    # Starting content advances sid without accepting another command.
+    d._bump_play_session(reason="test_dispatch")
+    assert d.get_runtime_state().command_generation == 1
+    assert d._play_session_id == 1
+    assert d._is_lifecycle_token_stale(accepted_token)
+    token = d._capture_lifecycle_token()
+    assert token.command_generation == 1 and token.play_session_id == 1
     assert not d._is_lifecycle_token_stale(token)
 
-    # Another command -old token stale
     d._accept_command(updated_at=4.0)
     assert d._is_lifecycle_token_stale(token)
-
-
-def test_real_init_two_devices_independent_lifecycle():
-    xm = _fake_xm()
-    d1 = XiaoMusicDevice(xm, Device(did="d1", device_id="d1", hardware="OH2P", name="A", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={}), group_name="g")
-    d2 = XiaoMusicDevice(xm, Device(did="d2", device_id="d2", hardware="OH2P", name="B", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={}), group_name="g")
-    d1._start_queue_session(updated_at=1.0)
-    assert d1.get_runtime_state().queue_session_id == 1
-    assert d2.get_runtime_state().queue_session_id == 0
 
 
 # ── _begin_runtime_play_request wrapper tests ────────────────────────
 
 
 def test_begin_runtime_play_request_idle_to_resolving_ids_unchanged():
-    """From IDLE: phase→RESOLVING, desired_track set, three IDs unchanged."""
+    """From IDLE: phase→RESOLVING, desired_track set, both lifecycle counters unchanged."""
     d = _make_device_via_new()
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     track = TrackReference(entity_id="e1", display_name="song1")
 
     s = d._begin_runtime_play_request(desired_track=track, updated_at=1.0)
@@ -409,10 +363,9 @@ def test_begin_runtime_play_request_idle_to_resolving_ids_unchanged():
     assert s.desired_track == track
     assert s.transition_reason == "begin_play_request"
     assert s.updated_at == 1.0
-    # three IDs unchanged
-    assert s.queue_session_id == s_before.queue_session_id
+    # Both lifecycle counters unchanged
+    assert d._play_session_id == sid_before
     assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
     # confirmed_track / expected_end_at / failure preserved
     assert s.confirmed_track == s_before.confirmed_track
     assert s.expected_end_at == s_before.expected_end_at
@@ -445,6 +398,7 @@ def test_begin_runtime_play_request_playing_to_switching_confirmed_preserved():
         )
     )
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.PLAYING
     assert s_before.confirmed_track == old_confirmed
 
@@ -457,10 +411,9 @@ def test_begin_runtime_play_request_playing_to_switching_confirmed_preserved():
     assert s.transition_reason == "begin_play_request"
     assert s.updated_at == 2.0
     assert s.expected_end_at is None  # cleared
-    # three IDs unchanged
-    assert s.queue_session_id == s_before.queue_session_id
+    # Both lifecycle counters unchanged
+    assert d._play_session_id == sid_before
     assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
 
 
 def test_begin_runtime_play_request_dispatching_to_resolving_latest_wins():
@@ -476,6 +429,7 @@ def test_begin_runtime_play_request_dispatching_to_resolving_latest_wins():
         )
     )
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.DISPATCHING
 
     track = TrackReference(entity_id="latest", display_name="latest-song")
@@ -485,10 +439,9 @@ def test_begin_runtime_play_request_dispatching_to_resolving_latest_wins():
     assert s.desired_track == track
     assert s.transition_reason == "begin_play_request"
     assert s.updated_at == 3.0
-    # three IDs unchanged
-    assert s.queue_session_id == s_before.queue_session_id
+    # Both lifecycle counters unchanged
+    assert d._play_session_id == sid_before
     assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
 
 
 def test_begin_runtime_play_request_stopping_raises_transition_error_state_unchanged():
@@ -504,6 +457,7 @@ def test_begin_runtime_play_request_stopping_raises_transition_error_state_uncha
         )
     )
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.STOPPING
 
     track = TrackReference(entity_id="blocked", display_name="blocked-song")
@@ -514,9 +468,8 @@ def test_begin_runtime_play_request_stopping_raises_transition_error_state_uncha
     # State unchanged (same object identity -immutable, but value equal)
     assert s_after is s_before
     assert s_after.phase == PlaybackPhase.STOPPING
-    assert s_after.queue_session_id == s_before.queue_session_id
+    assert d._play_session_id == sid_before
     assert s_after.command_generation == s_before.command_generation
-    assert s_after.track_attempt_id == s_before.track_attempt_id
 
 
 # ── _begin_runtime_play_dispatch tests ─────────────────────────────
@@ -529,6 +482,7 @@ def test_begin_runtime_play_dispatch_resolving_to_dispatching():
     d = _make_device_via_new()
     d._set_runtime_state(begin_resolve(d.get_runtime_state(), updated_at=1.0))
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.RESOLVING
 
     s = d._begin_runtime_play_dispatch(updated_at=2.0)
@@ -536,9 +490,8 @@ def test_begin_runtime_play_dispatch_resolving_to_dispatching():
     assert s.phase == PlaybackPhase.DISPATCHING
     assert s.transition_reason == "begin_play_dispatch"
     assert s.updated_at == 2.0
-    assert s.queue_session_id == s_before.queue_session_id
+    assert d._play_session_id == sid_before
     assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
 
 
 def test_begin_runtime_play_dispatch_switching_to_dispatching_preserves_desired_confirmed():
@@ -574,6 +527,7 @@ def test_begin_runtime_play_dispatch_switching_to_dispatching_preserves_desired_
         )
     )
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.SWITCHING
     assert s_before.desired_track == second_track
     assert s_before.confirmed_track == first_track
@@ -583,15 +537,15 @@ def test_begin_runtime_play_dispatch_switching_to_dispatching_preserves_desired_
     assert s.phase == PlaybackPhase.DISPATCHING
     assert s.desired_track == second_track
     assert s.confirmed_track == first_track
-    assert s.queue_session_id == s_before.queue_session_id
+    assert d._play_session_id == sid_before
     assert s.command_generation == s_before.command_generation
-    assert s.track_attempt_id == s_before.track_attempt_id
 
 
 def test_begin_runtime_play_dispatch_idle_raises_transition_error_state_unchanged():
     """IDLE -TransitionError, state object unchanged."""
     d = _make_device_via_new()
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.IDLE
 
     with pytest.raises(TransitionError):
@@ -600,7 +554,7 @@ def test_begin_runtime_play_dispatch_idle_raises_transition_error_state_unchange
     s_after = d.get_runtime_state()
     assert s_after is s_before
     assert s_after.phase == PlaybackPhase.IDLE
-    assert s_after.queue_session_id == s_before.queue_session_id
+    assert d._play_session_id == sid_before
 
 
 def test_begin_runtime_play_dispatch_stopping_raises_transition_error_state_unchanged():
@@ -615,6 +569,7 @@ def test_begin_runtime_play_dispatch_stopping_raises_transition_error_state_unch
         )
     )
     s_before = d.get_runtime_state()
+    sid_before = d._play_session_id
     assert s_before.phase == PlaybackPhase.STOPPING
 
     with pytest.raises(TransitionError):
@@ -623,29 +578,27 @@ def test_begin_runtime_play_dispatch_stopping_raises_transition_error_state_unch
     s_after = d.get_runtime_state()
     assert s_after is s_before
     assert s_after.phase == PlaybackPhase.STOPPING
-    assert s_after.queue_session_id == s_before.queue_session_id
+    assert d._play_session_id == sid_before
 
 
 def test_begin_runtime_play_dispatch_ids_unchanged():
-    """All three lifecycle IDs preserved across dispatch."""
+    """Both lifecycle counters preserved across dispatch."""
     from xiaomusic.playback.runtime_state import begin_resolve
 
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     d._accept_command(updated_at=1.1)
-    d._start_track_attempt(updated_at=1.2)
     d._set_runtime_state(begin_resolve(d.get_runtime_state(), updated_at=2.0))
     s_before = d.get_runtime_state()
-    assert s_before.queue_session_id == 1
+    sid_before = d._play_session_id
+    assert sid_before == 1
     assert s_before.command_generation == 1
-    assert s_before.track_attempt_id == 1
 
     s = d._begin_runtime_play_dispatch(updated_at=3.0)
 
     assert s.phase == PlaybackPhase.DISPATCHING
-    assert s.queue_session_id == 1
+    assert d._play_session_id == 1
     assert s.command_generation == 1
-    assert s.track_attempt_id == 1
 
 
 # ── AST guard: begin_play_request call point ────────────────────────
@@ -726,7 +679,7 @@ def test_begin_play_dispatch_only_called_in_wrapper():
 
 @pytest.mark.asyncio
 async def test_external_url_play_bumps_queue_once():
-    """on_external_url_play bumps both queue and command by 1, attempt stays 0."""
+    """on_external_url_play advances the play session and command generation once."""
     xm = _fake_xm()
     dev = Device(did="d1", device_id="d1", hardware="OH2P", name="T", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={})
     d = XiaoMusicDevice(xm, dev, group_name="g")
@@ -736,11 +689,11 @@ async def test_external_url_play_bumps_queue_once():
 
     await d.on_external_url_play()
     s = d.get_runtime_state()
-    assert s.queue_session_id == 1 and s.command_generation == 1 and s.track_attempt_id == 0
+    assert d._play_session_id == 1 and s.command_generation == 1
 
     await d.on_external_url_play()
     s2 = d.get_runtime_state()
-    assert s2.queue_session_id == 2 and s2.command_generation == 2 and s2.track_attempt_id == 0
+    assert d._play_session_id == 2 and s2.command_generation == 2
 
 
 @pytest.mark.asyncio
@@ -760,13 +713,8 @@ async def test_external_url_play_bumps_queue_even_on_exception():
         await d.on_external_url_play()
 
     s = d.get_runtime_state()
-    assert s.queue_session_id == 1 and s.command_generation == 1 and s.track_attempt_id == 0
+    assert d._play_session_id == 1 and s.command_generation == 1
     assert d._is_lifecycle_token_stale(token_before)
-
-
-def test_start_queue_session_called_only_in_on_external_url_play():
-    """AST: self._start_queue_session(...) called exactly once, only in on_external_url_play."""
-    _check_calls("_start_queue_session", {"on_external_url_play"})
 
 
 def test_accept_command_called_only_in_allowed_funcs():
@@ -840,14 +788,14 @@ async def test_manual_next_accepts_command():
     d.xiaomusic = types.SimpleNamespace(
         music_library=types.SimpleNamespace(is_music_exist=lambda n: True),
     )
-    d._start_queue_session(updated_at=1.0)
-    q_before = d.get_runtime_state().queue_session_id
+    d._play_session_id += 1
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
 
     await d._queue_manual_navigation(direction="next")
     s = d.get_runtime_state()
     assert s.command_generation == c_before + 1
-    assert s.queue_session_id == q_before
+    assert d._play_session_id == sid_before
 
 
 @pytest.mark.asyncio
@@ -866,15 +814,15 @@ async def test_three_manual_nexts_bump_command_three_times():
     d.xiaomusic = types.SimpleNamespace(
         music_library=types.SimpleNamespace(is_music_exist=lambda n: True),
     )
-    d._start_queue_session(updated_at=1.0)
-    q_before = d.get_runtime_state().queue_session_id
+    d._play_session_id += 1
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
 
     for _ in range(3):
         await d._queue_manual_navigation(direction="next")
     s = d.get_runtime_state()
     assert s.command_generation == c_before + 3
-    assert s.queue_session_id == q_before
+    assert d._play_session_id == sid_before
 
 
 @pytest.mark.asyncio
@@ -891,7 +839,7 @@ async def test_manual_prev_accepts_command():
     d.xiaomusic = types.SimpleNamespace(
         music_library=types.SimpleNamespace(is_music_exist=lambda n: True),
     )
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     c_before = d.get_runtime_state().command_generation
 
     await d._queue_manual_navigation(direction="previous")
@@ -904,7 +852,7 @@ async def test_manual_next_empty_playlist_no_command_bump():
     d = _make_device_via_new()
     d._play_list_items = []
     d._current_index = -1
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     c_before = d.get_runtime_state().command_generation
 
     result = await d._queue_manual_navigation(direction="next")
@@ -914,11 +862,11 @@ async def test_manual_next_empty_playlist_no_command_bump():
 
 def test_new_queue_makes_old_token_stale():
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     d._accept_command(updated_at=1.0)
-    token = d._start_track_attempt(updated_at=1.0)
+    token = d._capture_lifecycle_token()
     assert not d._is_lifecycle_token_stale(token)
-    d._start_queue_session(updated_at=2.0)
+    d._play_session_id += 1
     assert d._is_lifecycle_token_stale(token)
 
 
@@ -947,7 +895,7 @@ async def test_token_stale_before_arbiter_dispatches():
     d._manual_nav_target = None
     d._ensure_manual_navigation_state = lambda: None
     d._manual_nav_lock = asyncio.Lock()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
 
     # Make settle instant (deterministic)
     settle_done = asyncio.Event()
@@ -1005,9 +953,9 @@ async def _noop_list(fast=False):
 
 @pytest.mark.asyncio
 async def test_stop_accepts_command():
-    """stop() on PLAYING: bumps command, queue/attempt unchanged, token stale."""
+    """stop() on PLAYING: advances command and play session, making the old token stale."""
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     # Construct PLAYING: IDLE->RESOLVING->DISPATCHING->CONFIRMING->PLAYING
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -1023,9 +971,8 @@ async def test_stop_accepts_command():
     d.group_force_stop_xiaoai = _noop_list
     d._invalidate_manual_navigation = lambda reason: None
     d.event_bus = None
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
-    a_before = d.get_runtime_state().track_attempt_id
     token = d._capture_lifecycle_token()
 
     stop_done = asyncio.Event()
@@ -1042,8 +989,7 @@ async def test_stop_accepts_command():
 
     s = d.get_runtime_state()
     assert s.command_generation == c_before + 1
-    assert s.queue_session_id == q_before
-    assert s.track_attempt_id == a_before
+    assert d._play_session_id == sid_before + 1
     assert d._is_lifecycle_token_stale(token)
     await d.close_command_arbiter()
 
@@ -1082,7 +1028,7 @@ async def test_stop_exception_preserves_command_bump():
         pass
 
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     # Construct PLAYING via real wrapper chain: IDLE→RESOLVING→DISPATCHING→CONFIRMING→PLAYING
     d._begin_runtime_play_request(
         desired_track=TrackReference(
@@ -1101,9 +1047,8 @@ async def test_stop_exception_preserves_command_bump():
     d._invalidate_manual_navigation = lambda reason: None
     d.event_bus = None
 
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
-    a_before = d.get_runtime_state().track_attempt_id
     token = d._capture_lifecycle_token()
 
     # Wrap executor to signal completion
@@ -1123,8 +1068,7 @@ async def test_stop_exception_preserves_command_bump():
 
     s = d.get_runtime_state()
     assert s.command_generation == c_before + 1
-    assert s.queue_session_id == q_before
-    assert s.track_attempt_id == a_before
+    assert d._play_session_id == sid_before + 1
     assert d._is_lifecycle_token_stale(token)
     # Phase stays STOPPING (no fake completion)
     assert s.phase == PlaybackPhase.STOPPING
@@ -1151,7 +1095,7 @@ async def _async_false():
 
 @pytest.mark.asyncio
 async def test_play_next_accepts_command():
-    """_play_next 调用-+1 command，q/a 不变."""
+    """_play_next accepts a command without changing the play session."""
     from xiaomusic.device_player import XiaoMusicDevice
     d = _make_device_via_new()
     d._play_list_items = [
@@ -1166,16 +1110,14 @@ async def test_play_next_accepts_command():
     )
     d._play = _fake_async_play
     d._play_next = XiaoMusicDevice._play_next.__get__(d, XiaoMusicDevice)
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     c_before = d.get_runtime_state().command_generation
-    q_before = d.get_runtime_state().queue_session_id
-    a_before = d.get_runtime_state().track_attempt_id
+    sid_before = d._play_session_id
     token = d._capture_lifecycle_token()
     await d._play_next(manual=False)
     s = d.get_runtime_state()
     assert s.command_generation == c_before + 1
-    assert s.queue_session_id == q_before
-    assert s.track_attempt_id == a_before
+    assert d._play_session_id == sid_before
     assert d._is_lifecycle_token_stale(token)
 
 @pytest.mark.asyncio
@@ -1187,7 +1129,7 @@ async def test_play_next_empty_no_target_still_bumps_command():
     d._current_index = -1
     d.device.cur_music = ""
     d._play_next = XiaoMusicDevice._play_next.__get__(d, XiaoMusicDevice)
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     c_before = d.get_runtime_state().command_generation
     await d._play_next(manual=False)
     assert d.get_runtime_state().command_generation == c_before + 1
@@ -1232,11 +1174,9 @@ async def test_timer_grace_exhausted_calls_real_play_next_bumps_command_once():
         phys_calls.append(("play", name))
         phys_done.set()
     d._play = _fake_play
-    d._start_queue_session(updated_at=1.0)
 
     c_before = d.get_runtime_state().command_generation
-    q_before = d.get_runtime_state().queue_session_id
-    a_before = d.get_runtime_state().track_attempt_id
+    sid_before = d._play_session_id
 
     await d.set_next_music_timeout(0)
     timer_task = d._next_timer
@@ -1252,9 +1192,8 @@ async def test_timer_grace_exhausted_calls_real_play_next_bumps_command_once():
         raise
 
     s = d.get_runtime_state()
-    assert s.command_generation == c_before + 1, f"phys_calls={phys_calls} q={s.queue_session_id} c={s.command_generation} a={s.track_attempt_id}"
-    assert s.queue_session_id == q_before
-    assert s.track_attempt_id == a_before
+    assert s.command_generation == c_before + 1, f"phys_calls={phys_calls} sid={d._play_session_id} c={s.command_generation}"
+    assert d._play_session_id == sid_before
 
     # Physical play deferred to arbiter — wait for executor
     await asyncio.wait_for(phys_done.wait(), timeout=2.0)
@@ -1267,47 +1206,6 @@ async def _async_false_confirm(n, sid, **kw):
 
 
 # ── production path: bg confirm -_play_next -command ────────────────
-
-def test_start_track_attempt_called_only_in_playmusic_and_play_url():
-    """AST: _start_track_attempt only in _playmusic and
-    _execute_external_play_intent. T04-C2c constraint."""
-    import ast as _ast
-
-    class _Visitor(_ast.NodeVisitor):
-        def __init__(self, filename, calls_out):
-            super().__init__()
-            self._filename = filename
-            self._calls = calls_out
-            self._stack: list[str] = []
-
-        def visit_FunctionDef(self, n):
-            self._stack.append(n.name)
-            self.generic_visit(n)
-            self._stack.pop()
-
-        def visit_AsyncFunctionDef(self, n):
-            self._stack.append(n.name)
-            self.generic_visit(n)
-            self._stack.pop()
-
-        def visit_Call(self, n):
-            ctx = self._stack[-1] if self._stack else "<module>"
-            if isinstance(n.func, _ast.Attribute) and n.func.attr == "_start_track_attempt":
-                self._calls.append((self._filename, n.lineno, ctx))
-            self.generic_visit(n)
-
-    calls: list[tuple[str, int, str]] = []
-    for fname in [*player_relpaths(), "xiaomusic/xiaomusic.py"]:
-        with open(fname) as f:
-            _Visitor(fname, calls).visit(_ast.parse(f.read()))
-
-    expected = {
-        ("xiaomusic/device_player.py", "_playmusic"),
-        ("xiaomusic/player/external_play.py", "_execute_external_play_intent"),
-    }
-    actual = {(c[0], c[2]) for c in calls}
-    assert calls, "No _start_track_attempt calls"
-    assert actual == expected, f"Expected {expected}, got {actual}"
 
 # ── _playmusic track attempt integration ──────────────────────────────
 
@@ -1370,27 +1268,24 @@ class _AttemptError(Exception):
 
 @pytest.mark.asyncio
 async def test_playmusic_success_bumps_attempt():
-    """Success: attempt 0-, q/c unchanged."""
+    """Successful dispatch advances sid once and preserves the command generation."""
     d = _build_playmusic_attempt_device()
     group_called = False
     async def _spy_group(url, name=""):
         nonlocal group_called
         group_called = True
-        # attempt should already be 1 when group is called
-        s = d.get_runtime_state()
-        assert s.track_attempt_id == 1
+        # The content session is established before physical dispatch.
+        assert d._play_session_id == sid_before + 1
         return [{"code": 0}]
     d.group_player_play = _spy_group
 
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
-    assert d.get_runtime_state().track_attempt_id == 0
 
     await d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
 
     s = d.get_runtime_state()
-    assert s.track_attempt_id == 1
-    assert s.queue_session_id == q_before
+    assert d._play_session_id == sid_before + 1
     assert s.command_generation == c_before
     assert group_called
 
@@ -1425,7 +1320,7 @@ async def test_playmusic_player_play_failed_passes_dispatch_attempt_token():
 
 @pytest.mark.asyncio
 async def test_playmusic_dispatch_exception_preserves_attempt():
-    """Group throws -attempt still 1."""
+    """Physical dispatch exceptions propagate to the caller."""
     d = _build_playmusic_attempt_device()
     async def _raise_group(url, name=""):
         raise _AttemptError("dispatch failed")
@@ -1433,12 +1328,11 @@ async def test_playmusic_dispatch_exception_preserves_attempt():
 
     with pytest.raises(_AttemptError):
         await d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
-    assert d.get_runtime_state().track_attempt_id == 1
 
 
 @pytest.mark.asyncio
 async def test_playmusic_url_throws_before_group_no_attempt():
-    """get_music_url raises -attempt stays 0 (attempt is after URL resolution)."""
+    """URL resolution exceptions propagate before physical dispatch."""
     d = _build_playmusic_attempt_device()
     async def _raise_url(name):
         raise _AttemptError("url failed")
@@ -1446,12 +1340,11 @@ async def test_playmusic_url_throws_before_group_no_attempt():
 
     with pytest.raises(_AttemptError):
         await d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
-    assert d.get_runtime_state().track_attempt_id == 0
 
 
 @pytest.mark.asyncio
 async def test_playmusic_stop_failure_no_attempt_increment():
-    """_execute_group_stop raises -attempt stays 0."""
+    """Preplay stop exceptions report failure without dispatching."""
     d = _build_playmusic_attempt_device()
     async def _raise_stop(fast_stop=False, sid=0):
         raise _AttemptError("stop failed")
@@ -1463,20 +1356,10 @@ async def test_playmusic_stop_failure_no_attempt_increment():
         assert result is False
         assert d.get_runtime_state().phase == PlaybackPhase.FAILED
         assert d.get_runtime_state().failure.reason == "preplay_stop_failed"
-        assert d.get_runtime_state().track_attempt_id == 0
     finally:
         await d._await_cancelled_failure_retry()
 
 
-@pytest.mark.asyncio
-async def test_playmusic_consecutive_increments_attempt():
-    """Two successful dispatches -attempt=2."""
-    d = _build_playmusic_attempt_device()
-    d.group_player_play = lambda url, name="": asyncio.sleep(0, result=[{"code": 0}])
-    await d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
-    assert d.get_runtime_state().track_attempt_id == 1
-    await d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
-    assert d.get_runtime_state().track_attempt_id == 2
 @pytest.mark.asyncio
 async def test_real_playmusic_slow_stop_stop_then_play_b_dispatches_latest_once():
     d = _build_playmusic_attempt_device()
@@ -1533,7 +1416,6 @@ async def test_real_playmusic_slow_stop_stop_then_play_b_dispatches_latest_once(
             await asyncio.sleep(0)
         assert dispatches == ["song1"]
         assert stop_calls == 3
-        assert d.get_runtime_state().track_attempt_id == 1
     finally:
         release_first_stop.set()
         await arbiter.close()
@@ -1562,7 +1444,6 @@ async def test_real_playmusic_terminal_stop_failure_sets_failed_without_attempt(
         assert dispatched == []
         assert d.get_runtime_state().phase == PlaybackPhase.FAILED
         assert d.get_runtime_state().failure.reason == "preplay_stop_failed"
-        assert d.get_runtime_state().track_attempt_id == 0
     finally:
         await d._await_cancelled_failure_retry()
 
@@ -1571,8 +1452,9 @@ async def test_real_playmusic_terminal_stop_failure_sets_failed_without_attempt(
 
 @pytest.mark.asyncio
 async def test_same_context_twice_only_inits_once():
-    """Same context dict -q/c +1 only, session bumps once, cancel once,
-    second call preserves manually set playlist/cur_music."""
+    """Same context reentry advances sid and invalidates the prior dispatch token.
+    Command generation and cancel count stay at one; playlist/track state is preserved.
+    """
     xm = _fake_xm()
     dev = Device(did="d1", device_id="d1", hardware="OH2P", name="T", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={})
     d = XiaoMusicDevice(xm, dev, group_name="g")
@@ -1587,7 +1469,8 @@ async def test_same_context_twice_only_inits_once():
     await d.on_external_url_play(context=ctx)
     s1 = d.get_runtime_state()
     sid1 = d._play_session_id
-    assert s1.queue_session_id == 1 and s1.command_generation == 1
+    token1 = d._capture_lifecycle_token()
+    assert sid1 == 1 and s1.command_generation == 1
     assert cancel_count == 1
 
     # Manually set playlist state to verify second call doesn't clear it
@@ -1596,11 +1479,16 @@ async def test_same_context_twice_only_inits_once():
     d.device.current_display_name = "A"
     d._play_list_items = [{"display_name": "A", "legacy_name": "A", "item_id": "", "entity_id": ""}]
 
-    # Second call with same context -no-op
-    await d.on_external_url_play(context=ctx)
+    items_before = d._play_list_items
+    # Reentry represents a new dispatch, without repeating initialization.
+    token2 = await d.on_external_url_play(context=ctx)
     s2 = d.get_runtime_state()
-    assert s2.queue_session_id == 1 and s2.command_generation == 1
-    assert d._play_session_id == sid1
+    assert s2.command_generation == 1
+    assert d._play_session_id == sid1 + 1 == 2
+    assert d._is_lifecycle_token_stale(token1)
+    assert token2 == d._capture_lifecycle_token()
+    assert not d._is_lifecycle_token_stale(token2)
+    assert d._play_list_items is items_before
     assert cancel_count == 1
     assert d.device.cur_playlist == "BGM"
     assert d.device.cur_music == "A"
@@ -1619,11 +1507,11 @@ async def test_different_context_each_full_init():
 
     await d.on_external_url_play(context={})
     s1 = d.get_runtime_state()
-    assert s1.queue_session_id == 1 and s1.command_generation == 1
+    assert d._play_session_id == 1 and s1.command_generation == 1
 
     await d.on_external_url_play(context={})  # new dict -full init
     s2 = d.get_runtime_state()
-    assert s2.queue_session_id == 2 and s2.command_generation == 2
+    assert d._play_session_id == 2 and s2.command_generation == 2
 
 
 @pytest.mark.asyncio
@@ -1636,15 +1524,15 @@ async def test_context_none_preserves_legacy_always_init():
     d._invalidate_manual_navigation = lambda reason: None
 
     await d.on_external_url_play(context=None)
-    assert d.get_runtime_state().queue_session_id == 1
+    assert d._play_session_id == 1
     await d.on_external_url_play(context=None)
-    assert d.get_runtime_state().queue_session_id == 2
+    assert d._play_session_id == 2
 
 
 @pytest.mark.asyncio
 async def test_init_failure_marker_still_true():
     """If first init's cancel_group_next_timer raises, marker is already True,
-    so retry with same context does not re-init."""
+    so retry with the same context advances sid without repeating initialization."""
     class TestError(Exception):
         pass
 
@@ -1661,14 +1549,14 @@ async def test_init_failure_marker_still_true():
         await d.on_external_url_play(context=ctx)
     # Marker should be True even though init failed
     assert ctx.get("_device_queue_session_initialized") is True
-    # q/c did increment (before the await that raised)
-    assert d.get_runtime_state().queue_session_id == 1
+    # sid and c advanced before the await that raised.
+    assert d._play_session_id == 1
 
-    # Retry with same context -should return immediately, not re-increment q or c
+    # Retry with the same context advances only sid; initialization is not repeated.
     d.cancel_group_next_timer = lambda: asyncio.sleep(0)
     await d.on_external_url_play(context=ctx)
     s = d.get_runtime_state()
-    assert s.queue_session_id == 1
+    assert d._play_session_id == 2
     assert s.command_generation == 1
 
 
@@ -1711,7 +1599,7 @@ async def _noop_coro():
 
 @pytest.mark.asyncio
 async def test_play_url_single_success_attempt_one():
-    """single play_url via arbiter: q=1,c=1,a=1, dispatch once.
+    """Single play_url via arbiter: sid=1, c=1, one physical dispatch.
     Wait for arbiter to complete, then assert final state."""
     from xiaomusic.xiaomusic import XiaoMusic
 
@@ -1725,12 +1613,12 @@ async def test_play_url_single_success_attempt_one():
 
     dispatches = []
     dispatch_done = asyncio.Event()
-    attempt_seen = 0
+    token_seen = None
 
     async def _spy_group(url):
-        nonlocal attempt_seen
+        nonlocal token_seen
         dispatches.append(url)
-        attempt_seen = d.get_runtime_state().track_attempt_id
+        token_seen = d._capture_lifecycle_token()
         dispatch_done.set()
         return [{"code": 0}]
 
@@ -1747,10 +1635,9 @@ async def test_play_url_single_success_attempt_one():
         await asyncio.wait_for(dispatch_done.wait(), timeout=5.0)
 
         s = d.get_runtime_state()
-        assert s.queue_session_id == 1
+        assert d._play_session_id == 1
         assert s.command_generation == 1
-        assert s.track_attempt_id == 1
-        assert attempt_seen == 1
+        assert token_seen == d._capture_lifecycle_token()
         assert len(dispatches) == 1
     finally:
         await d.close_command_arbiter()
@@ -1759,7 +1646,7 @@ async def test_play_url_single_success_attempt_one():
 @pytest.mark.asyncio
 async def test_play_url_same_context_two_calls_attempt_two():
     """same context x2 rapid submit: latest-wins, only one dispatch.
-    c=2 (both accepted), q=1, a=1 (one physical dispatch)."""
+    c=2 (both accepted), sid=1, one physical dispatch."""
     from xiaomusic.xiaomusic import XiaoMusic
 
     xm2 = _fake_xm()
@@ -1793,10 +1680,9 @@ async def test_play_url_same_context_two_calls_attempt_two():
         await asyncio.wait_for(dispatch_done.wait(), timeout=5.0)
 
         s = d.get_runtime_state()
-        # c bumped twice (both accepted), q+1 and a+1 once (latest-wins dispatch)
+        # Both commands are accepted; only the latest establishes a content session.
         assert s.command_generation == 2
-        assert s.queue_session_id == 1
-        assert s.track_attempt_id == 1
+        assert d._play_session_id == 1
         assert len(dispatches) == 1
         assert dispatches == ["http://x/b.mp3"]
     finally:
@@ -1805,7 +1691,7 @@ async def test_play_url_same_context_two_calls_attempt_two():
 
 @pytest.mark.asyncio
 async def test_play_url_init_exception_attempt_zero():
-    """on_external_url_play raises →arbiter.last_error set, a=0, group never called.
+    """on_external_url_play raises: arbiter.last_error is set, group never called.
     Exception does NOT propagate to caller (play_url returns receipt immediately)."""
     from xiaomusic.xiaomusic import XiaoMusic
 
@@ -1821,7 +1707,7 @@ async def test_play_url_init_exception_attempt_zero():
 
     async def _raise_init(context=None, *, command_already_accepted=False, manual_already_invalidated=False):
         nonlocal d
-        # Bump q before raising so we can observe the attempt stayed 0
+        # Abort initialization before physical dispatch.
         raise TestError("init fail")
     d.on_external_url_play = _raise_init
 
@@ -1854,7 +1740,6 @@ async def test_play_url_init_exception_attempt_zero():
         arb = d._command_arbiter
         assert arb.last_error is not None
         assert isinstance(arb.last_error, TestError)
-        assert d.get_runtime_state().track_attempt_id == 0
         assert len(dispatches) == 0
     finally:
         await d.close_command_arbiter()
@@ -1862,7 +1747,7 @@ async def test_play_url_init_exception_attempt_zero():
 
 @pytest.mark.asyncio
 async def test_play_url_group_exception_preserves_attempt():
-    """group raises after init success →last_error, a=1, q=1, c=1."""
+    """Group raises after initialization: last_error is set, sid=1, c=1."""
     from xiaomusic.xiaomusic import XiaoMusic
 
     class TestError(Exception):
@@ -1905,8 +1790,7 @@ async def test_play_url_group_exception_preserves_attempt():
         assert isinstance(arb.last_error, TestError)
 
         s = d.get_runtime_state()
-        assert s.track_attempt_id == 1
-        assert s.queue_session_id == 1
+        assert d._play_session_id == 1
         assert s.command_generation == 1
     finally:
         await d.close_command_arbiter()
@@ -1916,7 +1800,7 @@ async def test_play_url_group_exception_preserves_attempt():
 # ── lifecycle stale guard in _playmusic ────────────────────────────────
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_playmusic_stale_after_lifecycle_mutation(mutation_fn):
     """group blocked; lifecycle mutation -stale -returns False, no post-effects."""
     entered = asyncio.Event()
@@ -1962,10 +1846,9 @@ async def test_playmusic_stale_after_lifecycle_mutation(mutation_fn):
         # Apply mutation while group is blocked
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
-        elif mutation_fn == "attempt":
-            d._start_track_attempt(updated_at=999.0)
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         release.set()
         result = await task
@@ -2072,10 +1955,9 @@ def _build_blocking_playmusic_device():
 @pytest.mark.asyncio
 async def test_playmusic_phase_idle_enters_url_await_as_resolving():
     """IDLE: enters get_music_url await with RESOLVING, desired fields correct,
-    attempt unchanged."""
+    before physical dispatch."""
     d, entered, release = _build_blocking_playmusic_device()
     assert d.get_runtime_state().phase == PlaybackPhase.IDLE
-    a_before = d.get_runtime_state().track_attempt_id
 
     task = asyncio.create_task(
         d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
@@ -2090,7 +1972,6 @@ async def test_playmusic_phase_idle_enters_url_await_as_resolving():
         assert s.desired_track is not None
         assert s.desired_track.source == "legacy"
         assert s.desired_track.display_name == str(d.get_cur_music() or "")
-        assert s.track_attempt_id == a_before
     finally:
         release.set()
         task.cancel()
@@ -2103,7 +1984,7 @@ async def test_playmusic_phase_idle_enters_url_await_as_resolving():
 @pytest.mark.asyncio
 async def test_playmusic_phase_playing_enters_url_await_as_switching():
     """Pre-set PLAYING: enters URL await with SWITCHING, confirmed preserved,
-    desired=new, attempt unchanged."""
+    desired=new, before physical dispatch."""
     d, entered, release = _build_blocking_playmusic_device()
 
     old_confirmed = TrackReference(
@@ -2117,7 +1998,6 @@ async def test_playmusic_phase_playing_enters_url_await_as_switching():
     )
     d._set_runtime_state(playing_state)
 
-    a_before = d.get_runtime_state().track_attempt_id
 
     task = asyncio.create_task(
         d._playmusic("new_song", confirm_start_in_background=True, fast_stop=True)
@@ -2133,7 +2013,6 @@ async def test_playmusic_phase_playing_enters_url_await_as_switching():
         assert s.desired_track.source == "legacy"
         assert s.confirmed_track is old_confirmed
         assert s.desired_track is not old_confirmed
-        assert s.track_attempt_id == a_before
     finally:
         release.set()
         task.cancel()
@@ -2146,7 +2025,7 @@ async def test_playmusic_phase_playing_enters_url_await_as_switching():
 @pytest.mark.asyncio
 async def test_playmusic_phase_dispatching_enters_url_await_as_resolving():
     """Pre-set DISPATCHING: enters URL await with RESOLVING (latest-wins),
-    attempt unchanged."""
+    before physical dispatch."""
     d, entered, release = _build_blocking_playmusic_device()
 
     dispatching_state = PlaybackRuntimeState(
@@ -2157,7 +2036,6 @@ async def test_playmusic_phase_dispatching_enters_url_await_as_resolving():
     )
     d._set_runtime_state(dispatching_state)
 
-    a_before = d.get_runtime_state().track_attempt_id
 
     task = asyncio.create_task(
         d._playmusic("new_song", confirm_start_in_background=True, fast_stop=True)
@@ -2171,7 +2049,6 @@ async def test_playmusic_phase_dispatching_enters_url_await_as_resolving():
         )
         assert s.desired_track is not None
         assert s.desired_track.source == "legacy"
-        assert s.track_attempt_id == a_before
     finally:
         release.set()
         task.cancel()
@@ -2208,7 +2085,6 @@ async def test_playmusic_phase_stopping_returns_false_no_side_effects():
     index_before = d._current_index
     playlist2music_before = d.device.playlist2music
     state_obj_before = d.get_runtime_state()
-    a_before = state_obj_before.track_attempt_id
 
     # ── spies ─────────────────────────────────────────────────────
     url_calls = 0
@@ -2264,14 +2140,13 @@ async def test_playmusic_phase_stopping_returns_false_no_side_effects():
     assert d._current_index == index_before
     assert d.device.playlist2music is playlist2music_before
     assert d.get_runtime_state() is state_obj_before
-    assert d.get_runtime_state().track_attempt_id == a_before
     assert d.get_runtime_state().phase == PlaybackPhase.STOPPING
 
 
 # ── external play_url lifecycle stale guard (T04-C2c arbiter-based) ───
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_play_url_stale_after_lifecycle_mutation(mutation_fn):
     """group blocked; mutation -stale -started callback NOT called.
     Uses submit_external_url_play + arbiter."""
@@ -2319,10 +2194,9 @@ async def test_play_url_stale_after_lifecycle_mutation(mutation_fn):
 
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
-        elif mutation_fn == "attempt":
-            d._start_track_attempt(updated_at=999.0)
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         release.set()
         await asyncio.wait_for(executor_done_stale.wait(), timeout=5.0)
@@ -2394,9 +2268,7 @@ async def test_next_timer_freezes_token_before_runner_starts():
     """Mutation after scheduling makes the not-yet-started timer inert."""
     d = _make_device_via_new()
     d._play_session_id = 1
-    d._start_queue_session(updated_at=1.0)
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
     status_calls = 0
     play_next_calls = 0
 
@@ -2424,7 +2296,7 @@ async def test_next_timer_freezes_token_before_runner_starts():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation", ["command", "sid"])
 async def test_next_timer_stale_during_cancel_does_not_create_timer_or_change_counters(
     mutation,
 ):
@@ -2450,10 +2322,9 @@ async def test_next_timer_stale_during_cancel_does_not_create_timer_or_change_co
         await entered.wait()
         if mutation == "command":
             d._accept_command(updated_at=1.0)
-        elif mutation == "queue":
-            d._start_queue_session(updated_at=1.0)
         else:
-            d._start_track_attempt(updated_at=1.0)
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
         release.set()
         await call_task
 
@@ -2525,9 +2396,7 @@ async def test_duration_probe_freezes_token_before_runner_starts(monkeypatch):
     d = _make_device_via_new()
     d._duration_probe_task = None
     d._play_session_id = 1
-    d._start_queue_session(updated_at=1.0)
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
     status_calls = 0
 
     async def _status():
@@ -2548,7 +2417,7 @@ async def test_duration_probe_freezes_token_before_runner_starts(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_duration_probe_stale_status_cannot_write_or_restore_timer(
     monkeypatch, mutation_fn
 ):
@@ -2564,9 +2433,7 @@ async def test_duration_probe_stale_status_cannot_write_or_restore_timer(
     d = _make_device_via_new()
     d._duration_probe_task = None
     d._play_session_id = 1
-    d._start_queue_session(updated_at=1.0)
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
     d._duration = 9.0
     timer_calls = 0
 
@@ -2588,10 +2455,9 @@ async def test_duration_probe_stale_status_cannot_write_or_restore_timer(
         await entered.wait()
         if mutation_fn == "command":
             d._accept_command(updated_at=2.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=2.0)
         else:
-            d._start_track_attempt(updated_at=2.0)
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
         release.set()
         await task
 
@@ -2609,7 +2475,7 @@ async def test_duration_probe_stale_status_cannot_write_or_restore_timer(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_failure_retry_stale_after_backoff_has_no_side_effects(
     monkeypatch, mutation_fn
 ):
@@ -2632,9 +2498,7 @@ async def test_failure_retry_stale_after_backoff_has_no_side_effects(
     monkeypatch.setattr(dp.asyncio, "create_task", _capture_task)
     d = _make_device_via_new()
     d._play_session_id = 1
-    d._start_queue_session(updated_at=1.0)
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
     # Transition to DISPATCHING ->?a legal phase for _handle_play_failure.
     d._begin_runtime_play_request(
         desired_track=TrackReference(entity_id="e1", display_name="A", source="test"),
@@ -2675,10 +2539,9 @@ async def test_failure_retry_stale_after_backoff_has_no_side_effects(
         await entered.wait()
         if mutation_fn == "command":
             d._accept_command(updated_at=2.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=2.0)
         else:
-            d._start_track_attempt(updated_at=2.0)
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
         release.set()
         await retry_task
         assert calls == {"status": 0, "play": 0, "next": 0}
@@ -2702,19 +2565,19 @@ async def test_failure_retry_stale_after_backoff_has_no_side_effects(
 
 @pytest.mark.asyncio
 async def test_playmusic_request_token_idle_to_dispatching():
-    """A-IDLE: _playmusic from IDLE -group_player_play sees DISPATCHING phase, attempt=1."""
+    """From IDLE, group_player_play sees DISPATCHING and the current lifecycle token."""
     d = _build_playmusic_attempt_device()
     assert d.get_runtime_state().phase == PlaybackPhase.IDLE
 
     entered = asyncio.Event()
     release = asyncio.Event()
     phase_at_group = None
-    attempt_at_group = 0
+    token_at_group = None
 
     async def _block_group(url, name=""):
-        nonlocal phase_at_group, attempt_at_group
+        nonlocal phase_at_group, token_at_group
         phase_at_group = d.get_runtime_state().phase
-        attempt_at_group = d.get_runtime_state().track_attempt_id
+        token_at_group = d._capture_lifecycle_token()
         entered.set()
         await release.wait()
         return [{"code": 0}]
@@ -2727,7 +2590,7 @@ async def test_playmusic_request_token_idle_to_dispatching():
     try:
         await entered.wait()
         assert phase_at_group == PlaybackPhase.DISPATCHING
-        assert attempt_at_group == 1
+        assert token_at_group == d._capture_lifecycle_token()
     finally:
         release.set()
         await task
@@ -2745,33 +2608,33 @@ async def test_playmusic_request_token_playing_preserves_confirmed():
 
     d = _build_playmusic_attempt_device()
 
-    # Set up PLAYING state with confirmed_track and track_attempt_id=2
+    # Set up PLAYING state with confirmed_track and command_generation=2
     old_confirmed = TrackReference(entity_id="old", display_name="old_song", source="test")
     s = d.get_runtime_state()
     s = begin_resolve(s, desired_track=old_confirmed, updated_at=1.0)
     s = begin_play_dispatch(s, updated_at=2.0)
     s = begin_confirm(s, updated_at=3.0)
     s = confirm_playing(s, confirmed_track=old_confirmed, updated_at=4.0)
-    # advance attempt to 2 via pure model (preserves phase)
-    from xiaomusic.playback.runtime_state import begin_track_attempt
-    s = begin_track_attempt(s, updated_at=5.0)
-    s = begin_track_attempt(s, updated_at=6.0)
+    # advance command generation to 2 via pure model (preserves phase)
+    from xiaomusic.playback.runtime_state import next_command
+    s = next_command(s, updated_at=5.0)
+    s = next_command(s, updated_at=6.0)
     d._set_runtime_state(s)
     assert d.get_runtime_state().phase == PlaybackPhase.PLAYING
     assert d.get_runtime_state().confirmed_track == old_confirmed
-    assert d.get_runtime_state().track_attempt_id == 2
+    assert d.get_runtime_state().command_generation == 2
 
     entered = asyncio.Event()
     release = asyncio.Event()
     phase_at_group = None
     confirmed_at_group = None
-    attempt_at_group = 0
+    token_at_group = None
 
     async def _block_group(url, name=""):
-        nonlocal phase_at_group, confirmed_at_group, attempt_at_group
+        nonlocal phase_at_group, confirmed_at_group, token_at_group
         phase_at_group = d.get_runtime_state().phase
         confirmed_at_group = d.get_runtime_state().confirmed_track
-        attempt_at_group = d.get_runtime_state().track_attempt_id
+        token_at_group = d._capture_lifecycle_token()
         entered.set()
         await release.wait()
         return [{"code": 0}]
@@ -2784,7 +2647,7 @@ async def test_playmusic_request_token_playing_preserves_confirmed():
     try:
         await entered.wait()
         assert phase_at_group == PlaybackPhase.DISPATCHING
-        assert attempt_at_group == 3  # 2-
+        assert token_at_group == d._capture_lifecycle_token()
         assert confirmed_at_group == old_confirmed
     finally:
         release.set()
@@ -2792,9 +2655,9 @@ async def test_playmusic_request_token_playing_preserves_confirmed():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_playmusic_request_token_stale_after_url(mutation_fn):
-    """B: mutation during get_music_url -old call returns False, no stop/dispatch/attempt."""
+    """Mutation during URL resolution returns False without stopping or dispatching."""
     d = _build_playmusic_attempt_device()
 
     entered = asyncio.Event()
@@ -2820,7 +2683,6 @@ async def test_playmusic_request_token_stale_after_url(mutation_fn):
         return [{"code": 0}]
     d.group_player_play = _spy_group
 
-    a_before = d.get_runtime_state().track_attempt_id
 
     task = asyncio.create_task(
         d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
@@ -2829,18 +2691,14 @@ async def test_playmusic_request_token_stale_after_url(mutation_fn):
         await entered.wait()
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
         else:
-            d._start_track_attempt(updated_at=999.0)
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
         release.set()
         result = await task
         assert result is False
         assert stop_called is False
         assert dispatch_calls == 0
-        # attempt mutation: only external +1, old call does not add
-        expected_attempt = a_before + (1 if mutation_fn == "attempt" else 0)
-        assert d.get_runtime_state().track_attempt_id == expected_attempt
         assert d.get_runtime_state().phase != PlaybackPhase.FAILED
     finally:
         if not task.done():
@@ -2854,7 +2712,7 @@ async def test_playmusic_request_token_stale_after_url(mutation_fn):
 
 @pytest.mark.asyncio
 async def test_playmusic_request_token_stale_after_stop():
-    """C: mutation during _execute_group_stop -old call returns False, no dispatch/attempt."""
+    """Mutation during preplay stop returns False without dispatching."""
     d = _build_playmusic_attempt_device()
 
     entered = asyncio.Event()
@@ -2872,7 +2730,6 @@ async def test_playmusic_request_token_stale_after_stop():
         return [{"code": 0}]
     d.group_player_play = _spy_group
 
-    a_before = d.get_runtime_state().track_attempt_id
 
     task = asyncio.create_task(
         d._playmusic("song1", confirm_start_in_background=True, fast_stop=True)
@@ -2884,7 +2741,6 @@ async def test_playmusic_request_token_stale_after_stop():
         result = await task
         assert result is False
         assert dispatch_calls == 0
-        assert d.get_runtime_state().track_attempt_id == a_before
         assert d.get_runtime_state().phase != PlaybackPhase.DISPATCHING
     finally:
         if not task.done():
@@ -2912,7 +2768,7 @@ class TestBeginRuntimeConfirmation:
 
         For DISPATCHING, we go through the real path:
           IDLE -RESOLVING -DISPATCHING
-        then bump track_attempt_id so it is non-zero.
+        then advance command_generation so it is non-zero.
         For other phases, we use _set_runtime_state with a fresh dataclass
         so we can test rejection properly.
         """
@@ -2921,7 +2777,7 @@ class TestBeginRuntimeConfirmation:
             from xiaomusic.playback.runtime_state import (
                 begin_play_dispatch,
                 begin_resolve,
-                begin_track_attempt,
+                next_command,
             )
             s = d.get_runtime_state()
             s = begin_resolve(
@@ -2932,7 +2788,7 @@ class TestBeginRuntimeConfirmation:
                 updated_at=1.0,
             )
             s = begin_play_dispatch(s, updated_at=2.0)
-            s = begin_track_attempt(s, updated_at=3.0)
+            s = next_command(s, updated_at=3.0)
             d._set_runtime_state(s)
             return d
         # Other phases: replace entire state via dataclass
@@ -2948,15 +2804,15 @@ class TestBeginRuntimeConfirmation:
         """DISPATCHING -CONFIRMING: phase changes, desired/confirmed/IDs preserved."""
         d = self._make_device_with_phase(PlaybackPhase.DISPATCHING)
         s_before = d.get_runtime_state()
+        sid_before = d._play_session_id
 
         s = d._begin_runtime_confirmation(updated_at=10.0)
 
         assert s.phase == PlaybackPhase.CONFIRMING
         assert s.desired_track == s_before.desired_track
         assert s.confirmed_track == s_before.confirmed_track
-        assert s.queue_session_id == s_before.queue_session_id
+        assert d._play_session_id == sid_before
         assert s.command_generation == s_before.command_generation
-        assert s.track_attempt_id == s_before.track_attempt_id
         assert s.updated_at == 10.0
         assert s is d.get_runtime_state()
 
@@ -3055,7 +2911,7 @@ class TestConfirmRuntimePlaying:
 
         For DISPATCHING/CONFIRMING we go through the real path:
           IDLE -RESOLVING -DISPATCHING -(optionally) CONFIRMING
-        then bump track_attempt_id. For other phases we use replace.
+        then advance command_generation. For other phases we use replace.
         """
         d = _make_device_via_new()
         if phase in (PlaybackPhase.DISPATCHING, PlaybackPhase.CONFIRMING):
@@ -3063,7 +2919,7 @@ class TestConfirmRuntimePlaying:
                 begin_confirm,
                 begin_play_dispatch,
                 begin_resolve,
-                begin_track_attempt,
+                next_command,
             )
             s = d.get_runtime_state()
             s = begin_resolve(
@@ -3074,7 +2930,7 @@ class TestConfirmRuntimePlaying:
                 updated_at=1.0,
             )
             s = begin_play_dispatch(s, updated_at=2.0)
-            s = begin_track_attempt(s, updated_at=3.0)
+            s = next_command(s, updated_at=3.0)
             if phase == PlaybackPhase.CONFIRMING:
                 s = begin_confirm(s, updated_at=4.0)
             d._set_runtime_state(s)
@@ -3092,13 +2948,13 @@ class TestConfirmRuntimePlaying:
         """CONFIRMING -PLAYING: phase changes, IDs unchanged, returns self."""
         d = self._make_device_with_phase(PlaybackPhase.CONFIRMING)
         s_before = d.get_runtime_state()
+        sid_before = d._play_session_id
 
         s = d._confirm_runtime_playing(updated_at=10.0)
 
         assert s.phase == PlaybackPhase.PLAYING
-        assert s.queue_session_id == s_before.queue_session_id
+        assert d._play_session_id == sid_before
         assert s.command_generation == s_before.command_generation
-        assert s.track_attempt_id == s_before.track_attempt_id
         assert s.updated_at == 10.0
         assert s is d.get_runtime_state()
 
@@ -3190,15 +3046,15 @@ class TestConfirmRuntimePlaying:
     # ── IDs unchanged ─────────────────────────────────────────────────
 
     def test_ids_unchanged(self):
-        """queue_session_id, command_generation, track_attempt_id unchanged."""
+        """Command generation and play session unchanged."""
         d = self._make_device_with_phase(PlaybackPhase.CONFIRMING)
         s_before = d.get_runtime_state()
+        sid_before = d._play_session_id
 
         s = d._confirm_runtime_playing(updated_at=10.0)
 
-        assert s.queue_session_id == s_before.queue_session_id
+        assert d._play_session_id == sid_before
         assert s.command_generation == s_before.command_generation
-        assert s.track_attempt_id == s_before.track_attempt_id
 
     # ── rejection: DISPATCHING ────────────────────────────────────────
 
@@ -3396,15 +3252,14 @@ async def test_playmusic_direct_sync_success_confirming_phase():
 
     # Capture state before
     token_before = d._capture_lifecycle_token()
-    q_before = token_before.queue_session_id
+    sid_before = token_before.play_session_id
     c_before = token_before.command_generation
 
     await d._playmusic("song1", confirm_start_in_background=False, fast_stop=False)
 
     s = d.get_runtime_state()
     assert s.phase == PlaybackPhase.PLAYING
-    assert s.track_attempt_id == 1
-    assert s.queue_session_id == q_before
+    assert d._play_session_id == sid_before + 1
     assert s.command_generation == c_before
 
 
@@ -3500,9 +3355,9 @@ def test_confirm_playing_called_only_in_confirm_runtime_playing():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_mark_stale_during_refresh_volume_blocks_all_writes(mutation_fn):
-    """A: refresh_volume await 期间单维 stale（command/queue/attempt 各一），
+    """A: refresh_volume await 期间单维 stale（command/sid 各一），
     后续 duration/analytics/timer/probe/event 全为 0，failure counters 不变->?"""
     import time
 
@@ -3568,10 +3423,9 @@ async def test_mark_stale_during_refresh_volume_blocks_all_writes(mutation_fn):
     # Mutate exactly one dimension via the real wrapper
     if mutation_fn == "command":
         d._accept_command(updated_at=time.time())
-    elif mutation_fn == "queue":
-        d._start_queue_session(updated_at=time.time())
     else:
-        d._start_track_attempt(updated_at=time.time())
+        # Change content identity without cancelling the task under test.
+        d._play_session_id += 1
 
     release_volume.set()
     await task
@@ -3588,7 +3442,7 @@ async def test_mark_stale_during_refresh_volume_blocks_all_writes(mutation_fn):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_mark_stale_during_duration_blocks_timer_and_analytics(mutation_fn):
     """B: duration await 期间单维 stale -> 不写 _duration/analytics/timer->?"""
     import time
@@ -3641,10 +3495,9 @@ async def test_mark_stale_during_duration_blocks_timer_and_analytics(mutation_fn
 
     if mutation_fn == "command":
         d._accept_command(updated_at=time.time())
-    elif mutation_fn == "queue":
-        d._start_queue_session(updated_at=time.time())
     else:
-        d._start_track_attempt(updated_at=time.time())
+        # Change content identity without cancelling the task under test.
+        d._play_session_id += 1
 
     release_duration.set()
     await task
@@ -3694,9 +3547,8 @@ async def test_mark_current_path_timer_receives_same_token():
     )
 
     assert captured_token is not None
-    assert captured_token.queue_session_id == token.queue_session_id
+    assert captured_token.play_session_id == token.play_session_id
     assert captured_token.command_generation == token.command_generation
-    assert captured_token.track_attempt_id == token.track_attempt_id
     assert captured_sec is not None and captured_sec > 0
 
 
@@ -3741,9 +3593,8 @@ def test_confirm_runtime_playing_already_playing_idempotent():
     import time as _time
 
     d = _make_device_via_new()
-    d._start_queue_session(updated_at=1.0)
+    d._play_session_id += 1
     d._accept_command(updated_at=1.0)
-    d._start_track_attempt(updated_at=1.0)
 
     # Construct PLAYING via real wrappers
     d._begin_runtime_play_request(
@@ -3842,12 +3693,12 @@ def test_external_dispatch_helper_no_io_no_id_change():
         PlaybackRuntimeState(phase=PlaybackPhase.RESOLVING)
     )
     s0 = d.get_runtime_state()
+    sid_before = d._play_session_id
     token = d._capture_lifecycle_token()
     d._begin_runtime_external_dispatch_for_token(token)
     s1 = d.get_runtime_state()
-    assert s1.queue_session_id == s0.queue_session_id
+    assert d._play_session_id == sid_before
     assert s1.command_generation == s0.command_generation
-    assert s1.track_attempt_id == s0.track_attempt_id
 
 
 # ── A: STOPPING拒绝零副作用 ───────────────────────────────────────────────
@@ -3856,7 +3707,7 @@ def test_external_dispatch_helper_no_io_no_id_change():
 @pytest.mark.asyncio
 async def test_a_stopping_rejects_zero_side_effects_no_marker():
     """STOPPING phase: on_external_url_play returns None, no marker,
-    q/c/sid/timer/legacy track all unchanged."""
+    c/sid/timer/legacy track all unchanged."""
     xm2 = _fake_xm()
     dev_real = Device(
         did="d1", device_id="d1", hardware="OH2P", name="T",
@@ -3868,10 +3719,8 @@ async def test_a_stopping_rejects_zero_side_effects_no_marker():
     stopping = PlaybackRuntimeState(phase=PlaybackPhase.STOPPING)
     d._set_runtime_state(stopping)
 
-    q_before = d.get_runtime_state().queue_session_id
-    c_before = d.get_runtime_state().command_generation
-    a_before = d.get_runtime_state().track_attempt_id
     sid_before = d._play_session_id
+    c_before = d.get_runtime_state().command_generation
     playlist_before = d.device.cur_playlist
     cur_music_before = d.device.cur_music
 
@@ -3888,9 +3737,8 @@ async def test_a_stopping_rejects_zero_side_effects_no_marker():
     assert result is None
     assert not ctx  # empty ->?no marker written
     s = d.get_runtime_state()
-    assert s.queue_session_id == q_before
+    assert d._play_session_id == sid_before
     assert s.command_generation == c_before
-    assert s.track_attempt_id == a_before
     assert s.phase == PlaybackPhase.STOPPING
     assert d._play_session_id == sid_before
     assert d.device.cur_playlist == playlist_before
@@ -3898,13 +3746,13 @@ async def test_a_stopping_rejects_zero_side_effects_no_marker():
     assert cancel_called == 0
 
 
-# ── B: IDLE首次external RESOLVING→DISPATCHING+attempt1 ──────────────────
+# ── B: IDLE首次external RESOLVING→DISPATCHING，保留当前 token ────────────
 
 
 @pytest.mark.asyncio
 async def test_b_idle_first_external_resolving_then_dispatching_attempt1():
-    """IDLE first external: in cancel await phase=RESOLVING q=1,c=1;
-    after release, group entry sees DISPATCHING + attempt=1."""
+    """IDLE first external: cancel await sees RESOLVING, sid=1, c=1;
+    after release, group entry sees DISPATCHING and the current lifecycle token."""
     from xiaomusic.xiaomusic import XiaoMusic
 
     cancel_entered = asyncio.Event()
@@ -3926,13 +3774,13 @@ async def test_b_idle_first_external_resolving_then_dispatching_attempt1():
     d.cancel_group_next_timer = _block_cancel
 
     phase_at_group = None
-    attempt_at_group = 0
+    token_at_group = None
 
     async def _spy_group(url):
-        nonlocal phase_at_group, attempt_at_group
+        nonlocal phase_at_group, token_at_group
         group_entered.set()
         phase_at_group = d.get_runtime_state().phase
-        attempt_at_group = d.get_runtime_state().track_attempt_id
+        token_at_group = d._capture_lifecycle_token()
         await group_release.wait()
         return [{"code": 0}]
     d.group_player_play = _spy_group
@@ -3950,15 +3798,14 @@ async def test_b_idle_first_external_resolving_then_dispatching_attempt1():
 
         s = d.get_runtime_state()
         assert s.phase == PlaybackPhase.RESOLVING
-        assert s.queue_session_id == 1
+        assert d._play_session_id == 1
         assert s.command_generation == 1
-        assert s.track_attempt_id == 0
 
         cancel_release.set()
         await asyncio.wait_for(group_entered.wait(), timeout=5.0)
 
         assert phase_at_group == PlaybackPhase.DISPATCHING
-        assert attempt_at_group == 1
+        assert token_at_group == d._capture_lifecycle_token()
 
         group_release.set()
         await asyncio.wait_for(task, timeout=5.0)
@@ -4171,10 +4018,10 @@ async def test_e_cancel_await_stale_command_blocks_old_init():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_e2_stale_context_cannot_rebind(mutation_fn):
     """First call stale during cancel; retry with same context fails.
-    q/c mismatch with pinned token -> None, no dispatch, attempt unchanged.
+    sid/c mismatch with pinned token -> None, no rebinding.
     Tests on_external_url_play directly via background task."""
     xm2 = _fake_xm()
     dev_real = Device(
@@ -4184,7 +4031,6 @@ async def test_e2_stale_context_cannot_rebind(mutation_fn):
     d = XiaoMusicDevice(xm2, dev_real, group_name="g")
     d._invalidate_manual_navigation = lambda reason: None
 
-    a_before = d.get_runtime_state().track_attempt_id
 
     # First call: stale during cancel — run as task
     cancel_entered = asyncio.Event()
@@ -4203,8 +4049,9 @@ async def test_e2_stale_context_cannot_rebind(mutation_fn):
 
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         cancel_release.set()
         token1 = await asyncio.wait_for(task, timeout=5.0)
@@ -4223,8 +4070,7 @@ async def test_e2_stale_context_cannot_rebind(mutation_fn):
     # Second call: same context -> must reject
     d.cancel_group_next_timer = _noop_coro
     token2 = await d.on_external_url_play(context=ctx)
-    assert token2 is None  # rejected due to q/c mismatch
-    assert d.get_runtime_state().track_attempt_id == a_before
+    assert token2 is None  # rejected due to sid/c mismatch
 
 
 # ── E3: forged marker -> rejected ──────────────────────────────────────
@@ -4244,14 +4090,14 @@ async def test_e3_forged_marker_no_lifecycle_token_rejected():
     d._invalidate_manual_navigation = lambda reason: None
 
     ctx = {"_device_queue_session_initialized": True}  # forged
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
 
     token = await d.on_external_url_play(context=ctx)
     assert token is None
 
     # No lifecycle bumps
-    assert d.get_runtime_state().queue_session_id == q_before
+    assert d._play_session_id == sid_before
     assert d.get_runtime_state().command_generation == c_before
 
 
@@ -4275,13 +4121,13 @@ async def test_e4_forged_dict_as_token_rejected():
         "_device_queue_session_initialized": True,
         "_device_runtime_pinned_token": {"forged": True},
     }
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     c_before = d.get_runtime_state().command_generation
 
     token = await d.on_external_url_play(context=ctx)
     assert token is None
 
-    assert d.get_runtime_state().queue_session_id == q_before
+    assert d._play_session_id == sid_before
     assert d.get_runtime_state().command_generation == c_before
 
 
@@ -4344,9 +4190,8 @@ async def test_e2_a_direct_success_playing_confirmed_track():
     assert s.desired_track is not None
     assert s.desired_track.display_name == "Test Song"
     assert s.failure is None
-    assert s.queue_session_id == 1
+    assert d._play_session_id == 1
     assert s.command_generation == 1
-    assert s.track_attempt_id == 1
 
 
 @pytest.mark.asyncio
@@ -4392,8 +4237,7 @@ async def test_e2_b_direct_all_none_phase_dispatching_no_callback():
     assert not started_called
     s = d.get_runtime_state()
     assert s.phase == PlaybackPhase.FAILED
-    assert s.track_attempt_id == 1
-    assert s.queue_session_id == 1
+    assert d._play_session_id == 1
     assert s.command_generation == 1
 
 
@@ -4477,9 +4321,8 @@ async def test_e2_c_external_recovers_after_explicit_stop():
     assert call_count == 2
     s2 = d.get_runtime_state()
     assert s2.phase == PlaybackPhase.PLAYING
-    assert s2.queue_session_id == 2
+    assert d._play_session_id == 2
     assert s2.command_generation == 3
-    assert s2.track_attempt_id == 2
     assert s2.confirmed_track is not None
     assert s2.confirmed_track.display_name == "Fallback Win"
     assert s2.confirmed_track.entity_id == "eid-fb"
@@ -4489,7 +4332,7 @@ async def test_e2_c_external_recovers_after_explicit_stop():
 # ── D: stale guard after volume refresh ─────────────────────────────# ── D: stale guard after volume refresh ─────────────────────────────
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt", "sid"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_e2_d_refresh_volume_stale_skips_duration_event_timer(mutation_fn):
     """After volume refresh: mutation -> stale -> no _duration write,
     no event, no timer, returns False."""
@@ -4529,7 +4372,7 @@ async def test_e2_d_refresh_volume_stale_skips_duration_event_timer(mutation_fn)
             updated_at=_time.time(),
         )
     )
-    token = d._start_track_attempt(updated_at=_time.time())
+    token = d._capture_lifecycle_token()
 
     # ── block volume refresh, then mutate ───────────────────────────
     entered = asyncio.Event()
@@ -4559,12 +4402,9 @@ async def test_e2_d_refresh_volume_stale_skips_duration_event_timer(mutation_fn)
 
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
-        elif mutation_fn == "attempt":
-            d._start_track_attempt(updated_at=999.0)
-        elif mutation_fn == "sid":
-            d._bump_play_session(reason="test")
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         release.set()
         result = await task
@@ -4585,7 +4425,7 @@ async def test_e2_d_refresh_volume_stale_skips_duration_event_timer(mutation_fn)
 # ── E: stale guard after duration fetch ────────────────────────────
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt", "sid"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_e2_e_duration_fetch_stale_no_duration_event_timer(mutation_fn):
     """After music duration fetch: mutation -> stale -> no _duration,
     no event, no timer, returns False."""
@@ -4620,7 +4460,7 @@ async def test_e2_e_duration_fetch_stale_no_duration_event_timer(mutation_fn):
             updated_at=_time.time(),
         )
     )
-    token = d._start_track_attempt(updated_at=_time.time())
+    token = d._capture_lifecycle_token()
 
     async def _vol(context=""):
         return 50
@@ -4656,12 +4496,9 @@ async def test_e2_e_duration_fetch_stale_no_duration_event_timer(mutation_fn):
 
         if mutation_fn == "command":
             d._accept_command(updated_at=999.0)
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=999.0)
-        elif mutation_fn == "attempt":
-            d._start_track_attempt(updated_at=999.0)
-        elif mutation_fn == "sid":
-            d._bump_play_session(reason="test")
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         release.set()
         result = await task
@@ -4717,7 +4554,7 @@ async def test_e2_f_duration_zero_probe_receives_token():
             updated_at=_time.time(),
         )
     )
-    token = d._start_track_attempt(updated_at=_time.time())
+    token = d._capture_lifecycle_token()
 
     async def _vol(context=""):
         return 50
@@ -4781,7 +4618,7 @@ async def test_e2_g_duration_normal_timer_receives_token():
             updated_at=_time.time(),
         )
     )
-    token = d._start_track_attempt(updated_at=_time.time())
+    token = d._capture_lifecycle_token()
 
     async def _vol(context=""):
         return 50
@@ -5035,14 +4872,14 @@ async def test_f_idle_stopped_stop_zero_writes(phase):
     d.event_bus = _Bus()
 
     c_before = d.get_runtime_state().command_generation
-    q_before = d.get_runtime_state().queue_session_id
+    sid_before = d._play_session_id
     sid_before = d._play_session_id
 
     result = await d.stop(arg1="notts")
 
     assert result is False
     assert d.get_runtime_state().command_generation == c_before
-    assert d.get_runtime_state().queue_session_id == q_before
+    assert d._play_session_id == sid_before
     assert d._play_session_id == sid_before
     # No arbiter created (no submit on False)
     assert d._command_arbiter is None
@@ -5052,12 +4889,12 @@ async def test_f_idle_stopped_stop_zero_writes(phase):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt", "sid"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_g_stop_cancel_await_single_dimension_stale(mutation_fn):
     """G: stop accepted; bump lifecycle before executor runs cancel.
 
     barrier-guard: command bump does NOT stale the barrier;
-    queue/attempt/sid bumps DO stale it."""
+    sid bumps DO stale it."""
     cancel_entered = asyncio.Event()
     cancel_release = asyncio.Event()
 
@@ -5102,15 +4939,9 @@ async def test_g_stop_cancel_await_single_dimension_stale(mutation_fn):
         # Mutate a single lifecycle dimension
         if mutation_fn == "command":
             d._accept_command(updated_at=time.time())
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=time.time())
-        elif mutation_fn == "attempt":
-            from xiaomusic.playback.runtime_state import begin_track_attempt
-            d._set_runtime_state(
-                begin_track_attempt(d.get_runtime_state(), updated_at=time.time())
-            )
-        elif mutation_fn == "sid":
-            d._bump_play_session(reason="test")
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         # Release cancel; executor proceeds based on barrier guard
         cancel_release.set()
@@ -5121,7 +4952,7 @@ async def test_g_stop_cancel_await_single_dimension_stale(mutation_fn):
             assert d.get_runtime_state().phase == PlaybackPhase.STOPPED
             assert events.count(PLAYER_STATE_CHANGED) == 2  # STOPPING + STOPPED
         else:
-            # queue/attempt/sid →no completion, acceptance remains visible
+            # sid →no completion, acceptance remains visible
             assert d.get_runtime_state().phase != PlaybackPhase.STOPPED
             assert d.get_runtime_state().phase == PlaybackPhase.STOPPING
             assert events.count(PLAYER_STATE_CHANGED) == 1
@@ -5131,12 +4962,12 @@ async def test_g_stop_cancel_await_single_dimension_stale(mutation_fn):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation_fn", ["command", "queue", "attempt", "sid"])
+@pytest.mark.parametrize("mutation_fn", ["command", "sid"])
 async def test_g_stop_group_await_single_dimension_stale(mutation_fn):
     """G: stop accepted; bump lifecycle during group_force_stop await.
 
     barrier-guard: command bump does NOT stale the barrier;
-    queue/attempt/sid bumps DO stale it."""
+    sid bumps DO stale it."""
     group_entered = asyncio.Event()
     group_release = asyncio.Event()
 
@@ -5181,15 +5012,9 @@ async def test_g_stop_group_await_single_dimension_stale(mutation_fn):
         # Mutate a single lifecycle dimension
         if mutation_fn == "command":
             d._accept_command(updated_at=time.time())
-        elif mutation_fn == "queue":
-            d._start_queue_session(updated_at=time.time())
-        elif mutation_fn == "attempt":
-            from xiaomusic.playback.runtime_state import begin_track_attempt
-            d._set_runtime_state(
-                begin_track_attempt(d.get_runtime_state(), updated_at=time.time())
-            )
-        elif mutation_fn == "sid":
-            d._bump_play_session(reason="test")
+        else:
+            # Change content identity without cancelling the task under test.
+            d._play_session_id += 1
 
         # Release group; executor proceeds based on barrier guard
         group_release.set()
@@ -5200,7 +5025,7 @@ async def test_g_stop_group_await_single_dimension_stale(mutation_fn):
             assert d.get_runtime_state().phase == PlaybackPhase.STOPPED
             assert events.count(PLAYER_STATE_CHANGED) == 2
         else:
-            # queue/attempt/sid →no completion, acceptance remains visible
+            # sid →no completion, acceptance remains visible
             assert d.get_runtime_state().phase != PlaybackPhase.STOPPED
             assert d.get_runtime_state().phase == PlaybackPhase.STOPPING
             assert events.count(PLAYER_STATE_CHANGED) == 1
@@ -5211,7 +5036,7 @@ async def test_g_stop_group_await_single_dimension_stale(mutation_fn):
 
 @pytest.mark.asyncio
 async def test_g_stop_group_await_queue_stale_no_complete():
-    """stop accepted; queue_session_id bump during group_force_stop await.
+    """stop accepted; play-session bump during group_force_stop await.
 
     Executor sees stale token after group -> skips complete/event."""
     group_entered = asyncio.Event()
@@ -5255,8 +5080,8 @@ async def test_g_stop_group_await_queue_stale_no_complete():
         # Arbiter executor starts; enters group_stop
         await asyncio.wait_for(group_entered.wait(), timeout=5.0)
 
-        # Bump only queue_session_id (not command_generation)
-        d._start_queue_session(updated_at=time.time())
+        # Bump only _play_session_id (not command_generation)
+        d._play_session_id += 1
 
         # Release group; executor sees stale -> skips complete/event
         group_release.set()
@@ -6316,7 +6141,7 @@ def _event_waiter(event: asyncio.Event):
 # ── F: stale observation → zero writes ─────────────────────────────────
 
 
-# ── G: Jellyfin fallback success → q/c unchanged, a+1, PLAYING ────────
+# ── G: Jellyfin fallback success → sid/c unchanged, PLAYING ────────────
 
 
 # ── H: Jellyfin fallback failure → timer preserved, no next/retry ──────

@@ -65,9 +65,7 @@ def _stage_playing(d, name="song_x"):
     d._runtime_state = PlaybackRuntimeState(
         phase=PlaybackPhase.PLAYING,
         confirmed_track=TrackReference(display_name=name, entity_id="e1"),
-        queue_session_id=d._runtime_state.queue_session_id,
         command_generation=d._runtime_state.command_generation,
-        track_attempt_id=d._runtime_state.track_attempt_id,
         updated_at=time.time(),
     )
 
