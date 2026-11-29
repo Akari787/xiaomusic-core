@@ -19,8 +19,8 @@ Akari 的方针（2026-11-23）：**有必要就重新设计，不为兼容保�
 | 调用方 | 用到的接口 |
 |---|---|
 | WebUI | `/api/v1/` 下 21 个（play、resolve、control/*、player/state、player/stream、devices、library/*、search/online、system/*），`/api/admin/v1/sources*`，以及 `/api/auth/*`、`/api/get_qrcode`、`/api/jellyfin/login`、`/api/jellyfin/logout`、`/api/file/cleantempdir`、`/diagnostics`、`/downloadlog` |
-| Home Assistant | 经 **Node-RED**（192.168.7.6:1880）调用，具体接口**待查**（需要 Node-RED 账号或导出的流程） |
-| 没有前端在用 | 旧式接口里的歌单增删改、`/savesetting`、`/getsetting`、`/musiclist`、`/searchmusic`、`/playingmusic`、`/curplaylist`、`/uploadmusic`、`/downloadplaylist`、`/delmusic`、`/setmusictag`、`/api/js-plugins*`、`/api/openapi/*`、`/api/plugin-source/*`、版本更新类等。**删除前先确认 Node-RED 没有调用。** |
+| Home Assistant | 经 **Node-RED**（192.168.7.6:1880）调用。2026-11-29 读取全部流程（154 个节点）确认只有卧室的两个子流程在用，共 3 个接口：<br>• “播放BGM”（21:00–07:00 电脑关机 → 卧室开灯后）：`GET /api/v1/devices` 取第一台设备 → `POST /api/v1/play` `{device_id, query: <YouTube 链接>, source_hint: "auto", options: {}}`<br>• “晚安模式”（卧室关灯且客厅没人，音量渐降后）：`GET /api/v1/devices` → `POST /api/v1/control/stop` `{device_id}`<br>音量由 HA 的 `media_player.volume_set` 直接调音箱，不经过 xiaomusic。流程里写死的地址是 `192.168.7.178:58090`。 |
+| 没有前端在用 | 旧式接口里的歌单增删改、`/savesetting`、`/getsetting`、`/musiclist`、`/searchmusic`、`/playingmusic`、`/curplaylist`、`/uploadmusic`、`/downloadplaylist`、`/delmusic`、`/setmusictag`、`/api/js-plugins*`、`/api/openapi/*`、`/api/plugin-source/*`、版本更新类等。Node-RED 也没有调用（2026-11-29 确认），**可以删除**。 |
 
 音箱访问的媒体地址（`/stream/v1/...`、`/music/...`、`/relay/stream/...`、`/proxy/...`）不属于 API，本次不动。
 
@@ -174,13 +174,13 @@ POST /api/v2/devices/{device_id}/play
 
 1. 实现 v2（与 v1 并存），行为测试覆盖第 5 节的路由规则。
 2. WebUI 切到 v2。
-3. 改 Node-RED 流程（需要先看到流程；改动预计很小：换路径、请求体去掉 `device_id`、状态字段改名）。
+3. 改 Node-RED 的两个函数节点（“随机选链接并构造播放请求”、“取首个 device_id 并构造停止请求”）：播放改为 `POST /api/v2/devices/{id}/play` `{target: <链接>}`，停止改为 `POST /api/v2/devices/{id}/stop`；`GET /api/v1/devices` 换成 v2 的设备列表。改动需 Akari 同意后由她或小克在 Node-RED 里操作。
 4. 观察一段时间日志，确认没有 v1/旧式接口的调用后，删除 v1 和旧式接口。
 
 ## 7. 待 Akari 确认
 
 1. 设备放路径里（`/devices/{id}/play`）还是继续放请求体里（`/play` + `device_id`）？草案用前者。
 2. v1 与 v2 并存一小段时间再删，还是 WebUI 和 Node-RED 改好后直接替换？草案用前者，方便 Node-RED 逐步迁移。
-3. 歌单增删改要不要保留？（取决于 Node-RED；WebUI 没有入口。）
+3. 歌单增删改要不要保留？Node-RED 和 WebUI 都没有用到，草案建议删除。
 4. 状态里的 `up_next` 显示几首？草案取音箱当前窗口里接下来的 5 首。
-5. 需要先拿到 Node-RED 的流程（账号或导出的 JSON），才能确认第 2 节的"没有前端在用"里哪些可以删。
+5. ~~需要先拿到 Node-RED 的流程~~ 已确认（2026-11-29）：Node-RED 只用 `devices`、`play`、`control/stop` 三个接口，第 2 节“没有前端在用”的旧式接口都可以删。
