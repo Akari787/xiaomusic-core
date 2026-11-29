@@ -50,14 +50,13 @@ class CommandArbiterMixin:
         no explicit dedup set needed.  On failure (guard, ArbiterClosedError)
         c is unchanged, allowing retry.
 
-        The expected accepted token (same q, c+1, same a) is constructed from
+        The expected accepted token (c+1, same sid) is constructed from
         the *current* runtime state and passed inside the payload for the
         executor to guard against.  ``_accept_command`` is called synchronously
         **after** a successful submit (no yield), so the actual state matches
         the expected token by the time the executor runs.
 
-        Zero lifecycle writes on submit failure: c/q/sid/attempt/phase
-        unchanged.
+        Zero lifecycle writes on submit failure: c/sid/phase unchanged.
         """
         # ── Pre-guards ─────────────────────────────────────────────
         if sid != self._play_session_id:
@@ -79,9 +78,8 @@ class CommandArbiterMixin:
         # ── Construct expected accepted token ───────────────────────
         current = self.get_runtime_state()
         expected_accepted_token = LifecycleToken(
-            queue_session_id=current.queue_session_id,
             command_generation=current.command_generation + 1,
-            track_attempt_id=current.track_attempt_id,
+            play_session_id=sid,
         )
 
         # ── Submit to arbiter ───────────────────────────────────────
@@ -193,21 +191,20 @@ class CommandArbiterMixin:
     async def _execute_stop_intent(self, payload: dict) -> None:
         """Physical stop work. Only called by arbiter executor.
 
-        Uses barrier guard (_is_barrier_stale) which checks sid,
-        queue_session_id, and track_attempt_id — but NOT command_generation
-        (so after-barrier regular intents don't kill the barrier).
+        Uses the barrier guard (_is_barrier_stale), which checks only the
+        play session (so intents accepted behind the barrier don't kill it).
         Exceptions propagate to arbiter.last_error — no fake completion.
         """
         sid = payload.get("sid")
         token = payload.get("token")
 
         # Initial guard: barrier stale → no-op
-        if self._is_barrier_stale(sid, token):
+        if self._is_barrier_stale(sid):
             return
 
         # 取消组内所有的下一首歌曲的定时器
         await self.cancel_group_next_timer()
-        if self._is_barrier_stale(sid, token):
+        if self._is_barrier_stale(sid):
             return
 
         # 强制停止组内所有设备
@@ -220,7 +217,7 @@ class CommandArbiterMixin:
                 reason="stop_not_confirmed", sid=sid, token=token, barrier=True
             )
             raise
-        if self._is_barrier_stale(sid, token):
+        if self._is_barrier_stale(sid):
             return
 
         # Only current: complete stop → STOPPED; the runtime boundary emits it.
@@ -300,22 +297,14 @@ class CommandArbiterMixin:
             )
             return
 
-        current = self.get_runtime_state()
-        if (
-            current.queue_session_id != accepted_token.queue_session_id
-            or current.command_generation != accepted_token.command_generation
-            or current.track_attempt_id != accepted_token.track_attempt_id
-        ):
+        if self._is_lifecycle_token_stale(accepted_token):
             self.log.info(
-                "auto_next_executor_token_mismatch seq=%d "
-                "expected(q=%d,c=%d,a=%d) actual(q=%d,c=%d,a=%d)",
+                "auto_next_executor_token_mismatch seq=%d expected(c=%d,sid=%d) actual(c=%d,sid=%d)",
                 intent.sequence,
-                accepted_token.queue_session_id,
                 accepted_token.command_generation,
-                accepted_token.track_attempt_id,
-                current.queue_session_id,
-                current.command_generation,
-                current.track_attempt_id,
+                accepted_token.play_session_id,
+                self.get_runtime_state().command_generation,
+                self._play_session_id,
             )
             return
 
@@ -359,22 +348,14 @@ class CommandArbiterMixin:
             )
             return
 
-        current = self.get_runtime_state()
-        if (
-            current.queue_session_id != accepted_token.queue_session_id
-            or current.command_generation != accepted_token.command_generation
-            or current.track_attempt_id != accepted_token.track_attempt_id
-        ):
+        if self._is_lifecycle_token_stale(accepted_token):
             self.log.info(
-                "retry_executor_token_mismatch seq=%d "
-                "expected(q=%d,c=%d,a=%d) actual(q=%d,c=%d,a=%d)",
+                "retry_executor_token_mismatch seq=%d expected(c=%d,sid=%d) actual(c=%d,sid=%d)",
                 intent.sequence,
-                accepted_token.queue_session_id,
                 accepted_token.command_generation,
-                accepted_token.track_attempt_id,
-                current.queue_session_id,
-                current.command_generation,
-                current.track_attempt_id,
+                accepted_token.play_session_id,
+                self.get_runtime_state().command_generation,
+                self._play_session_id,
             )
             return
 

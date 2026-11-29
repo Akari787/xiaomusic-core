@@ -21,14 +21,10 @@ from xiaomusic.playback.runtime_state import (
     begin_play_dispatch,
     begin_play_request,
     begin_stop,
-    begin_track_attempt,
     capture_token,
-    check_stale_attempt,
-    check_stale_queue,
-    check_stale_strict,
+    check_stale,
     complete_stop,
     confirm_playing,
-    new_queue_session,
     next_command,
     report_failure,
 )
@@ -52,7 +48,7 @@ class PlaybackLifecycleMixin:
     def _task_generation(self, token=None, *, sid: int | None = None) -> TaskGeneration:
         if token is None:
             token = self._capture_lifecycle_token()
-        return TaskGeneration.from_token(token, session_id=self._play_session_id if sid is None else sid)
+        return TaskGeneration.from_token(token, session_id=sid)
 
     def _task_ref(self, kind: TaskKind):
         legacy = getattr(self, "_legacy_task_values", {})
@@ -174,26 +170,11 @@ class PlaybackLifecycleMixin:
             self._publish_state_changed()
         return new_state
 
-    def _start_queue_session(self, updated_at: float) -> PlaybackRuntimeState:
-        """Begin a new queue session. Increments queue_session_id only."""
-        return self._set_runtime_state(
-            new_queue_session(self.get_runtime_state(), updated_at=updated_at)
-        )
-
     def _accept_command(self, updated_at: float) -> PlaybackRuntimeState:
         """Accept a control intent. Increments command_generation only."""
         return self._set_runtime_state(
             next_command(self.get_runtime_state(), updated_at=updated_at)
         )
-
-    def _start_track_attempt(self, updated_at: float) -> LifecycleToken:
-        """Begin a physical play attempt. Increments track_attempt_id,
-        then returns a strict LifecycleToken captured AFTER the increment.
-        """
-        state = self._set_runtime_state(
-            begin_track_attempt(self.get_runtime_state(), updated_at=updated_at)
-        )
-        return capture_token(state)
 
     def _begin_runtime_play_request(
         self, *, desired_track: TrackReference, updated_at: float
@@ -201,8 +182,7 @@ class PlaybackLifecycleMixin:
         """Begin a higher-level play request via the pure runtime state model.
 
         Read → call pure model → write back. Pure wrapper, no I/O, no task.
-        Does not mutate lifecycle counters (queue_session_id / command_generation /
-        track_attempt_id).
+        Does not mutate lifecycle counters.
         """
         return self._set_runtime_state(
             begin_play_request(
@@ -354,27 +334,22 @@ class PlaybackLifecycleMixin:
         )
 
     def _capture_lifecycle_token(self) -> LifecycleToken:
-        """Capture current lifecycle counters as a token (read-only)."""
-        return capture_token(self.get_runtime_state())
+        """Capture the command generation and play session (read-only)."""
+        return capture_token(self.get_runtime_state(), play_session_id=self._play_session_id)
 
     def _is_lifecycle_token_stale(self, token: LifecycleToken) -> bool:
-        """True if any lifecycle counter has changed since token was captured."""
-        return check_stale_strict(self.get_runtime_state(), token)
+        """True if a command was accepted or a new play session started
+        since the token was captured."""
+        return check_stale(self.get_runtime_state(), token, play_session_id=self._play_session_id)
 
-    def _is_barrier_stale(self, sid: int, token: LifecycleToken) -> bool:
-        """True if the barrier context is stale.
+    def _is_barrier_stale(self, sid: int) -> bool:
+        """The stop barrier only checks the play session.
 
-        Checks sid, queue_session_id, and track_attempt_id — but NOT
-        command_generation.  This allows pending after-barrier regular
-        intents (which bump command_generation) without killing the
-        active barrier executor.
+        Commands queued behind the stop advance the command generation when
+        accepted, but cannot start (and so cannot bump the play session)
+        until the stop has finished.
         """
-        state = self.get_runtime_state()
-        return (
-            sid != self._play_session_id
-            or check_stale_queue(state, token)
-            or check_stale_attempt(state, token)
-        )
+        return sid != self._play_session_id
 
     def _bump_play_session(self, reason: str = "") -> int:
         self._play_session_id += 1

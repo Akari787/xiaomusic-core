@@ -58,11 +58,16 @@ class FailureState:
 
 @dataclass(frozen=True)
 class LifecycleToken:
-    """Immutable snapshot of lifecycle counters for stale-guard comparison."""
+    """Snapshot of the two staleness counters (ADR-0008, revised).
 
-    queue_session_id: int = 0
+    ``command_generation`` answers "which command is current" and advances
+    when a command is accepted; ``play_session_id`` answers "which content
+    is on the speaker" and advances when a dispatch starts, on stop and on
+    an external play (it is also the queue number in gateway URLs).
+    """
+
     command_generation: int = 0
-    track_attempt_id: int = 0
+    play_session_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -80,9 +85,7 @@ class PlaybackRuntimeState:
     last_device_observation: DeviceObservation | None = None
     updated_at: float | None = None
     transition_reason: str | None = None
-    queue_session_id: int = 0
     command_generation: int = 0
-    track_attempt_id: int = 0
 
 
 # ── active attempt phases (where stop/failure are meaningful) ──────────
@@ -193,7 +196,7 @@ def begin_play_request(
       - failure → preserved (only confirm_playing clears it)
       - updated_at → parameter
       - transition_reason → "begin_play_request"
-      - queue_session_id / command_generation / track_attempt_id → unchanged
+      - command_generation → unchanged
     """
     _resolving_phases = {
         PlaybackPhase.IDLE,
@@ -456,19 +459,6 @@ def update_observation(
 # ── lifecycle counters ────────────────────────────────────────────────
 
 
-def new_queue_session(
-    state: PlaybackRuntimeState,
-    *,
-    updated_at: float,
-) -> PlaybackRuntimeState:
-    """Start a new queue session (e.g. new POST /play). Increments queue_session_id only."""
-    return replace(
-        state,
-        queue_session_id=state.queue_session_id + 1,
-        updated_at=updated_at,
-    )
-
-
 def next_command(
     state: PlaybackRuntimeState,
     *,
@@ -482,31 +472,12 @@ def next_command(
     )
 
 
-def begin_track_attempt(
-    state: PlaybackRuntimeState,
-    *,
-    updated_at: float,
-) -> PlaybackRuntimeState:
-    """Begin a physical play attempt. Increments track_attempt_id only."""
-    return replace(
-        state,
-        track_attempt_id=state.track_attempt_id + 1,
-        updated_at=updated_at,
-    )
-
-
-def capture_token(state: PlaybackRuntimeState) -> LifecycleToken:
-    """Capture a snapshot of lifecycle counters for later guard checks."""
+def capture_token(state: PlaybackRuntimeState, *, play_session_id: int) -> LifecycleToken:
+    """Capture both staleness counters for later guard checks."""
     return LifecycleToken(
-        queue_session_id=state.queue_session_id,
         command_generation=state.command_generation,
-        track_attempt_id=state.track_attempt_id,
+        play_session_id=int(play_session_id),
     )
-
-
-def check_stale_queue(state: PlaybackRuntimeState, token: LifecycleToken) -> bool:
-    """True if queue_session_id has changed since token was captured."""
-    return state.queue_session_id != token.queue_session_id
 
 
 def check_stale_command(state: PlaybackRuntimeState, token: LifecycleToken) -> bool:
@@ -514,16 +485,12 @@ def check_stale_command(state: PlaybackRuntimeState, token: LifecycleToken) -> b
     return state.command_generation != token.command_generation
 
 
-def check_stale_attempt(state: PlaybackRuntimeState, token: LifecycleToken) -> bool:
-    """True if track_attempt_id has changed since token was captured."""
-    return state.track_attempt_id != token.track_attempt_id
-
-
-def check_stale_strict(state: PlaybackRuntimeState, token: LifecycleToken) -> bool:
-    """True if any of queue_session_id, command_generation, or track_attempt_id
-    has changed since token was captured. Strictest guard for track attempts."""
+def check_stale(
+    state: PlaybackRuntimeState, token: LifecycleToken, *, play_session_id: int
+) -> bool:
+    """True if another command was accepted or other content was dispatched
+    since token was captured."""
     return (
-        state.queue_session_id != token.queue_session_id
-        or state.command_generation != token.command_generation
-        or state.track_attempt_id != token.track_attempt_id
+        state.command_generation != token.command_generation
+        or int(play_session_id) != token.play_session_id
     )

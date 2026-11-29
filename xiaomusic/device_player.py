@@ -585,13 +585,11 @@ class XiaoMusicDevice(
                 self.get_runtime_state().phase.value,
             )
             return False
-        # Capture request token immediately after acceptance.
-        # No lifecycle ID increment — freezes snapshot for stale-guard checks.
-        request_token = self._capture_lifecycle_token()
-
         # ── Only after acceptance: side effects ─────────────────────
         # New session: invalidate any pending delayed tasks from older sessions.
         sid = self._bump_play_session(reason="start_new_play")
+        # Snapshot (command generation, play session) for stale-guard checks.
+        request_token = self._capture_lifecycle_token()
 
         # 取消组内所有的下一首歌曲的定时器
         await self.cancel_group_next_timer()
@@ -694,7 +692,7 @@ class XiaoMusicDevice(
         self.log.info(f"播放 {url}")
 
         # Begin dispatch (transition phase to DISPATCHING) before track attempt.
-        # Must happen after URL resolution/stop success, before _start_track_attempt.
+        # Must happen after URL resolution/stop success, before dispatch.
         try:
             self._begin_runtime_play_dispatch(updated_at=time.time())
         except TransitionError:
@@ -704,9 +702,7 @@ class XiaoMusicDevice(
             )
             return False
 
-        # Begin track attempt: increment attempt_id, capture strict token.
-        # Must happen after dispatch transition, before group_player_play.
-        _attempt_token = self._start_track_attempt(updated_at=time.time())
+        _attempt_token = self._capture_lifecycle_token()
 
         self._log_measure("before_group_player_play")
         if navigation_generation is None:

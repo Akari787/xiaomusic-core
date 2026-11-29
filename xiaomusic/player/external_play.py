@@ -32,7 +32,7 @@ class ExternalPlayMixin:
 
         Context-aware: same caller context dict → same command, c+1 only
         on first submit, subsequent submits on same context only bump
-        sequence (new attempt in same q/c generation).  Different context
+        sequence (the executor dispatches it again in a new play session).  Different context
         or context=None → new command.
 
         All state writes (registry, caller key, lifecycle) happen only
@@ -120,15 +120,14 @@ class ExternalPlayMixin:
         1. Resolve context: if ctx_key present, lookup internal registry;
            else use inline context (old direct path compat).
         2. Call on_external_url_play(internal_ctx, command_already_accepted=True,
-           manual_already_invalidated=True) — q/c/sid/timer/legacy bootstrap.
+           manual_already_invalidated=True) — sid/timer/legacy bootstrap.
            On first call, internal_ctx gets pinned marker; subsequent same-key
-           calls see marker and reuse q/c.
+           calls see marker and reuse the pinned (c, sid).
         3. begin external dispatch (phase → DISPATCHING)
-        4. attempt+1 → track_attempt_id bump
-        5. await direct group_player_play(url)
-        6. strict stale check; on raw failure, optionally attempt the
-           internal fallback URL with one more attempt+1 in this worker
-        7. on_external_url_play_started(final attempt token)
+        4. await direct group_player_play(url)
+        5. stale check; on raw failure, optionally dispatch the internal
+           fallback URL in this worker (same command, same play session)
+        6. start confirmation once the speaker fetches
 
         ALL physical work happens here — submit_external_url_play only did
         c+1, manual invalidation (first time), and arbiter queueing.
@@ -146,7 +145,7 @@ class ExternalPlayMixin:
             # Old direct path compat: context passed inline in payload
             internal_ctx = payload.get("context") if isinstance(payload.get("context"), dict) else {}
 
-        # Step 1: initialise — q+1, sid bump, cancel timer, legacy bootstrap
+        # Step 1: initialise — sid bump, cancel timer, legacy bootstrap
         request_token = await self.on_external_url_play(
             context=internal_ctx,
             command_already_accepted=True,
@@ -185,9 +184,8 @@ class ExternalPlayMixin:
         if isinstance(fallback_plan, dict):
             fallback_url = str(fallback_plan.get("final_url") or "").strip()
 
-        # Each physical dispatch owns exactly one attempt increment. Keep
-        # direct and fallback in this worker so q/c/sid remain unchanged.
-        attempt_token = self._start_track_attempt(updated_at=time.time())
+        # Direct and fallback run in this worker under one (c, sid).
+        attempt_token = self._capture_lifecycle_token()
         failure_token = attempt_token
         try:
             try:
@@ -201,7 +199,7 @@ class ExternalPlayMixin:
             except Exception:
                 if not fallback_url or self._is_lifecycle_token_stale(attempt_token):
                     raise
-                fallback_token = self._start_track_attempt(updated_at=time.time())
+                fallback_token = self._capture_lifecycle_token()
                 failure_token = fallback_token
                 fallback_ret = await self.group_player_play(fallback_url)
                 if self._is_lifecycle_token_stale(fallback_token):
@@ -233,7 +231,7 @@ class ExternalPlayMixin:
                     "external play dispatch failed, no fallback configured"
                 ) from None
 
-            fallback_token = self._start_track_attempt(updated_at=time.time())
+            fallback_token = self._capture_lifecycle_token()
             failure_token = fallback_token
             fallback_ret = await self.group_player_play(fallback_url)
             if self._is_lifecycle_token_stale(fallback_token):
@@ -319,14 +317,14 @@ class ExternalPlayMixin:
             pinned = context.get("_device_runtime_pinned_token")
             if not isinstance(pinned, LifecycleToken):
                 return None
-            now_state = self.get_runtime_state()
-            if (
-                now_state.queue_session_id != pinned.queue_session_id
-                or now_state.command_generation != pinned.command_generation
-            ):
+            if self._is_lifecycle_token_stale(pinned):
                 return None
-            # q/c match → same lifecycle generation; attempt may vary
-            return self._capture_lifecycle_token()
+            # Same command dispatched again: a new play session, so the
+            # previous dispatch's continuations become stale.
+            self._bump_play_session(reason="external_url_replay")
+            token = self._capture_lifecycle_token()
+            context["_device_runtime_pinned_token"] = token
+            return token
 
         # ── Extract track identity BEFORE any side effects ────────────
         context_hint = context.get("context_hint")
@@ -358,7 +356,7 @@ class ExternalPlayMixin:
         ).strip()
 
         # ── Begin runtime play request BEFORE any side effects ───────
-        # STOPPING / TransitionError → return None, no marker, no q/c,
+        # STOPPING / TransitionError → return None, no marker, no c,
         # no sid/timer/legacy mutation.
         try:
             self._begin_runtime_play_request(
@@ -379,14 +377,8 @@ class ExternalPlayMixin:
 
         # ── Only after acceptance: write marker and bump lifecycle ───
         context["_device_queue_session_initialized"] = True
-        now = time.time()
-        self._start_queue_session(updated_at=now)
         if not command_already_accepted:
-            self._accept_command(updated_at=now)
-        request_token = self._capture_lifecycle_token()
-        # Pin the original lifecycle identity in context so re-entry
-        # validates q/c match — prevents old contexts from re-binding.
-        context["_device_runtime_pinned_token"] = request_token
+            self._accept_command(updated_at=time.time())
 
         # ── Legacy bootstrap (only after acceptance) ─────────────────
         if not manual_already_invalidated:
@@ -394,12 +386,16 @@ class ExternalPlayMixin:
         self._playlist_session_shuffled = False  # reset; bootstrap may set to True
         previous_playlist = str(self.device.cur_playlist or "").strip()
         self._bump_play_session(reason="external_url_play")
+        request_token = self._capture_lifecycle_token()
+        # Pin the lifecycle identity in context so re-entry validates it —
+        # prevents old contexts from re-binding to a newer command/session.
+        context["_device_runtime_pinned_token"] = request_token
         await self.cancel_group_next_timer()
 
         # Strict guard after cancel: if lifecycle changed, return None
         # without legacy clear/bootstrap.  The pinned token stays in
         # context with old identity, so any retry with same context will
-        # fail the q/c match check.
+        # fail the pinned-token check.
         if self._is_lifecycle_token_stale(request_token):
             self.log.info(
                 "external_play_token_stale after cancel_timer did=%s", self.did

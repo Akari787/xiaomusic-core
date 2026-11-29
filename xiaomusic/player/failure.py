@@ -63,7 +63,7 @@ class FailurePolicyMixin:
     ) -> None:
         if sid != self._play_session_id:
             return
-        if self._is_barrier_stale(sid, token) if barrier else self._is_lifecycle_token_stale(token):
+        if self._is_barrier_stale(sid) if barrier else self._is_lifecycle_token_stale(token):
             return
         try:
             self._report_runtime_failure(reason=reason, updated_at=time.time())
@@ -99,9 +99,8 @@ class FailurePolicyMixin:
             return {}
         try:
             return {
-                "queue_session_id": getattr(token, "queue_session_id", None),
                 "command_generation": getattr(token, "command_generation", None),
-                "track_attempt_id": getattr(token, "track_attempt_id", None),
+                "play_session_id": getattr(token, "play_session_id", None),
             }
         except Exception:
             return {}

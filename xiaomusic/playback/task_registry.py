@@ -46,17 +46,15 @@ SESSION_SCOPED_KINDS: tuple[TaskKind, ...] = (
 class TaskGeneration:
     """Comparable immutable lifecycle identity for a playback task."""
 
-    queue_session_id: int = 0
     command_generation: int = 0
-    track_attempt_id: int = 0
     session_id: int = 0
 
     @classmethod
-    def from_token(cls, token: Any, *, session_id: int = 0) -> TaskGeneration:
+    def from_token(cls, token: Any, *, session_id: int | None = None) -> TaskGeneration:
+        if session_id is None:
+            session_id = getattr(token, "play_session_id", 0)
         return cls(
-            int(getattr(token, "queue_session_id", 0)),
             int(getattr(token, "command_generation", 0)),
-            int(getattr(token, "track_attempt_id", 0)),
             int(session_id),
         )
 
