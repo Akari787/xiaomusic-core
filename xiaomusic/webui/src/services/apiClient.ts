@@ -83,3 +83,15 @@ export async function apiPost<T = unknown>(path: string, payload: unknown): Prom
 export async function apiPut<T = unknown>(path: string, payload: unknown): Promise<ApiResponse<T>> {
   return await apiPutJson<ApiResponse<T>>(path, payload);
 }
+
+export async function apiPatchJson<T>(path: string, payload: unknown): Promise<T> {
+  return await requestJson<T>(path, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiDeleteJson<T>(path: string): Promise<T> {
+  return await requestJson<T>(path, { method: "DELETE" });
+}

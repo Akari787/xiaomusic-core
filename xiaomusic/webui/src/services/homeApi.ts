@@ -1,11 +1,12 @@
-import { apiGet, apiPost } from "./apiClient";
+import { apiPostJson } from "./apiClient";
+import { unwrap, type ApiEnvelope } from "./envelope";
 
-// Internal API only: this module wraps non-v1 WebUI helper/tool endpoints.
+// WebUI helper endpoints (API v2).
 
-export async function fetchQrcode<T>(): Promise<T> {
-  return (await apiGet<T>("/api/get_qrcode")) as T;
+export async function fetchQrcode<T extends object>(): Promise<T> {
+  return unwrap(await apiPostJson<ApiEnvelope<T>>("/api/v2/auth/qrcode", {})) as T;
 }
 
-export async function cleanTempDir<T>(): Promise<T> {
-  return (await apiPost<T>("/api/file/cleantempdir", {})) as T;
+export async function cleanTempDir<T extends object>(): Promise<T> {
+  return unwrap(await apiPostJson<ApiEnvelope<T>>("/api/v2/system/clean-temp", {})) as T;
 }

@@ -1,4 +1,5 @@
-import { apiPostJson } from "./apiClient";
+import { apiDeleteJson, apiPostJson } from "./apiClient";
+import { unwrap, type ApiEnvelope } from "./envelope";
 
 export type JellyfinLoginResult = {
   ok: boolean;
@@ -15,11 +16,8 @@ type RawResult = {
   data?: RawResult;
 };
 
-function normalize(raw: RawResult | null | undefined): RawResult {
-  if (raw && typeof raw === "object" && raw.data && typeof raw.data === "object") {
-    return { ...raw.data, detail: raw.detail };
-  }
-  return raw || {};
+function normalize(raw: ApiEnvelope<RawResult> | null | undefined): RawResult {
+  return raw ? unwrap(raw) : {};
 }
 
 function syncText(sync: RawResult["sync"]): string {
@@ -32,7 +30,7 @@ function syncText(sync: RawResult["sync"]): string {
 export async function loginJellyfin(baseUrl: string, username: string, password: string): Promise<JellyfinLoginResult> {
   try {
     const raw = normalize(
-      await apiPostJson<RawResult>("/api/jellyfin/login", { base_url: baseUrl, username, password }),
+      await apiPostJson<ApiEnvelope<RawResult>>("/api/v2/jellyfin", { base_url: baseUrl, username, password }),
     );
     if (raw.jellyfin_logged_in) {
       return {
@@ -50,7 +48,7 @@ export async function loginJellyfin(baseUrl: string, username: string, password:
 
 export async function logoutJellyfin(): Promise<boolean> {
   try {
-    const raw = normalize(await apiPostJson<RawResult>("/api/jellyfin/logout", {}));
+    const raw = normalize(await apiDeleteJson<ApiEnvelope<RawResult>>("/api/v2/jellyfin"));
     return !raw.jellyfin_logged_in;
   } catch {
     return false;

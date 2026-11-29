@@ -10,7 +10,6 @@ const mockedApi = vi.hoisted(() => ({
 
 const mockedV1 = vi.hoisted(() => ({
   addFavorite: vi.fn(),
-  getLibraryMusicInfo: vi.fn(),
   getLibraryPlaylists: vi.fn(),
   getPlayerStreamUrl: vi.fn((deviceId: string) => `http://127.0.0.1:58090/api/v1/player/stream?device_id=${deviceId}`),
   next: vi.fn(),
@@ -62,12 +61,10 @@ const mockedEventSource = vi.hoisted(() => {
   return { MockEventSource };
 });
 
-vi.mock("../src/services/apiClient", () => ({
-  apiGet: mockedApi.apiGet,
-  apiPost: mockedApi.apiPost,
-}));
+vi.mock("../src/services/apiClient", async () => (await import("./apiClientMock")).apiClientMock(mockedApi));
 
-vi.mock("../src/services/v1Api", () => ({
+vi.mock("../src/services/api", () => ({
+  parsePlayerStateEvent: (raw: string) => JSON.parse(raw),
   isApiOk: (out: { code?: number }) => Number(out.code ?? -1) === 0,
   apiErrorText: (out: { message?: string }) => String(out.message || "request failed"),
   apiErrorInfo: (out: { message?: string; data?: { error_code?: string; stage?: string }; request_id?: string }) => ({
@@ -77,7 +74,6 @@ vi.mock("../src/services/v1Api", () => ({
     requestId: String(out.request_id || ""),
   }),
   addFavorite: mockedV1.addFavorite,
-  getLibraryMusicInfo: mockedV1.getLibraryMusicInfo,
   getLibraryPlaylists: mockedV1.getLibraryPlaylists,
   getPlayerStreamUrl: mockedV1.getPlayerStreamUrl,
   next: mockedV1.next,
@@ -159,7 +155,6 @@ describe("HomePage play button regression", () => {
     mockedV1.play.mockReset();
     mockedV1.previous.mockReset();
     mockedV1.next.mockReset();
-    mockedV1.getLibraryMusicInfo.mockReset();
     mockedV1.getLibraryPlaylists.mockReset();
     mockedV1.searchOnline.mockReset();
     mockedV1.setPlayMode.mockReset();
@@ -176,7 +171,7 @@ describe("HomePage play button regression", () => {
     mockedV1.stop.mockReset();
 
     mockedApi.apiGet.mockImplementation(async (path: string) => {
-      if (path === "/api/auth/status") {
+      if (path === "/api/v2/auth") {
         return { token_valid: true, runtime_auth_ready: true, login_in_progress: false };
       }
       return {};
@@ -275,12 +270,6 @@ describe("HomePage play button regression", () => {
       data: { playlists: { 所有歌曲: [{ id: "song-a", title: "Song A" }] } },
       request_id: "rid-playlists",
     });
-    mockedV1.getLibraryMusicInfo.mockResolvedValue({
-      code: 0,
-      message: "ok",
-      data: { name: "Song A", url: "http://127.0.0.1:58090/static/media/song-a.mp3", duration_seconds: 180 },
-      request_id: "rid-musicinfo",
-    });
     mockedV1.libraryRefresh.mockResolvedValue({ code: 0, message: "ok", data: { status: "ok", refreshed: true }, request_id: "rid-refresh" });
     mockedV1.saveSystemSettings.mockResolvedValue({ code: 0, message: "ok", data: { status: "ok", saved: true }, request_id: "rid-save-settings" });
     mockedV1.updateSystemSettingItem.mockResolvedValue({ code: 0, message: "ok", data: { status: "ok", updated: true, key: "enable_pull_ask" }, request_id: "rid-update-setting" });
@@ -319,7 +308,7 @@ describe("HomePage play button regression", () => {
     let warning = "refresh_suspended";
     let qrRequested = false;
     mockedApi.apiGet.mockImplementation(async (path: string) => {
-      if (path === "/api/auth/status") {
+      if (path === "/api/v2/auth") {
         return {
           token_valid: true, runtime_auth_ready: true,
           login_in_progress: qrRequested,
@@ -327,11 +316,14 @@ describe("HomePage play button regression", () => {
           credential_warning: warning,
         };
       }
-      if (path === "/api/get_qrcode") {
+      return {};
+    });
+    mockedApi.apiPost.mockImplementation(async (path: string) => {
+      if (path === "/api/v2/auth/qrcode") {
         qrRequested = true;
         return { success: true, qrcode_url: "data:image/png;base64,AA", expire_seconds: 120 };
       }
-      return {};
+      return { ret: "OK" };
     });
     const settingsButton = Array.from(container.querySelectorAll(".icon-item"))
       .find((item) => item.textContent?.trim().endsWith("设置")) as HTMLElement;
@@ -342,12 +334,12 @@ describe("HomePage play button regression", () => {
     const qrButton = Array.from(container.querySelectorAll(".setting-card button"))
       .find((item) => item.textContent === "获取二维码") as HTMLButtonElement;
     await act(async () => { qrButton.click(); });
-    expect(mockedApi.apiGet).toHaveBeenCalledWith("/api/get_qrcode");
+    expect(mockedApi.apiPost).toHaveBeenCalledWith("/api/v2/auth/qrcode", {});
     warning = "unknown_age";
     await advanceAndFlush(2500);
     expect(container.textContent).toContain("无需仅因年龄未知而扫码");
     expect(container.querySelector(".auth-status-item")?.textContent).toContain("已登录");
-    expect(mockedApi.apiGet.mock.calls.filter(([path]) => path === "/api/get_qrcode")).toHaveLength(1);
+    expect(mockedApi.apiPost.mock.calls.filter(([path]) => path === "/api/v2/auth/qrcode")).toHaveLength(1);
     warning = "approaching_expiry";
     await advanceAndFlush(2500);
     expect(container.textContent).toContain("长期凭据签发时间未知");
@@ -355,7 +347,7 @@ describe("HomePage play button regression", () => {
     expect(container.querySelector(".auth-status-item")?.textContent).toContain("已登录");
   });
 
-  it("clicking play calls v1 service with unified payload", async () => {
+  it("clicking play sends the v2 target and playlist", async () => {
     const playTooltip = Array.from(container.querySelectorAll(".control-button .tooltip")).find(
       (el) => (el.textContent || "").trim() === "播放",
     );
@@ -367,47 +359,20 @@ describe("HomePage play button regression", () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
 
-    expect(mockedV1.getLibraryMusicInfo).not.toHaveBeenCalled();
-
     expect(mockedV1.play).toHaveBeenCalledTimes(1);
-    expect(mockedV1.play).toHaveBeenCalledWith({
-      device_id: "981257654",
-      query: "Song A",
-      source_hint: "local_library",
-      options: {
-        title: "Song A",
-        context_hint: { context_type: "playlist", context_name: "所有歌曲", context_id: "所有歌曲" },
-        source_payload: {
-          source: "local_library",
-          playlist_name: "所有歌曲",
-          music_name: "Song A",
-          track_name: "Song A",
-          track_id: "song-a",
-          context_type: "playlist",
-          context_name: "所有歌曲",
-          context_id: "所有歌曲",
-        },
-      },
-    });
+    expect(mockedV1.play).toHaveBeenCalledWith("981257654", { target: "song-a", playlist: "所有歌曲" });
 
     const announcer = container.querySelector("#sr-announcer");
-    expect((announcer?.textContent || "").trim()).not.toContain("/api/v1/play");
+    expect((announcer?.textContent || "").trim()).not.toContain("/api/v2/");
   });
 
-  it("passes duration_seconds through jellyfin fallback play request", async () => {
-    mockedV1.play
-      .mockResolvedValueOnce({
-        code: 20002,
-        message: "source resolve failed",
-        data: { error_code: "E_RESOLVE_NONZERO_EXIT", stage: "resolve" },
-        request_id: "rid-play-fail",
-      })
-      .mockResolvedValueOnce({
-        code: 0,
-        message: "ok",
-        data: { status: "playing", device_id: "981257654", source_plugin: "jellyfin", transport: "mina" },
-        request_id: "rid-play-fallback",
-      });
+  it("reports a failed play instead of retrying it another way", async () => {
+    mockedV1.play.mockResolvedValueOnce({
+      code: 40001,
+      message: "target 'song-a' is not in playlist '所有歌曲'",
+      data: { error_code: "E_INVALID_TARGET", stage: "request" },
+      request_id: "rid-play-fail",
+    });
 
     const playTooltip = Array.from(container.querySelectorAll(".control-button .tooltip")).find(
       (el) => (el.textContent || "").trim() === "播放",
@@ -419,31 +384,11 @@ describe("HomePage play button regression", () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
 
-    expect(mockedV1.play).toHaveBeenCalledTimes(2);
-    expect(mockedV1.play).toHaveBeenNthCalledWith(2, {
-      device_id: "981257654",
-      query: "http://127.0.0.1:58090/static/media/song-a.mp3",
-      source_hint: "jellyfin",
-      options: {
-        title: "Song A",
-        context_hint: { context_type: "playlist", context_name: "所有歌曲", context_id: "所有歌曲" },
-        source_payload: {
-          source: "jellyfin",
-          playlist_name: "所有歌曲",
-          music_name: "Song A",
-          track_name: "Song A",
-          track_id: "song-a",
-          context_type: "playlist",
-          context_name: "所有歌曲",
-          context_id: "所有歌曲",
-          url: "http://127.0.0.1:58090/static/media/song-a.mp3",
-          duration_seconds: 180,
-        },
-      },
-    });
+    expect(mockedV1.play).toHaveBeenCalledTimes(1);
+    expect(container.textContent || "").toContain("播放失败");
   });
 
-  it("routes next/previous/play-mode/timer/favorite through v1 services instead of /cmd", async () => {
+  it("routes next/previous/play-mode/timer/favorite through the v2 services instead of /cmd", async () => {
     const buttons = Array.from(container.querySelectorAll(".control-button .tooltip"));
     const prev = buttons.find((el) => (el.textContent || "").trim() === "上一首")?.parentElement as HTMLElement;
     const next = buttons.find((el) => (el.textContent || "").trim() === "下一首")?.parentElement as HTMLElement;
@@ -481,7 +426,7 @@ describe("HomePage play button regression", () => {
     expect(mockedV1.setPlayMode).toHaveBeenCalledTimes(1);
     expect(mockedV1.setPlayMode.mock.calls[0][0]).toBe("981257654");
     expect(["one", "all", "random", "single", "sequence"]).toContain(mockedV1.setPlayMode.mock.calls[0][1]);
-    expect(mockedV1.addFavorite).toHaveBeenCalledWith("981257654", "Song A");
+    expect(mockedV1.addFavorite).toHaveBeenCalledWith("Song A");
     expect(mockedV1.setShutdownTimer).toHaveBeenCalledWith("981257654", 1);
 
     const cmdCalls = mockedApi.apiPost.mock.calls.filter((args) => args[0] === "/cmd");
@@ -610,16 +555,7 @@ describe("HomePage play button regression", () => {
         message: "ok",
         data: {
           items: [
-            {
-              title: "Online Song",
-              artist: "Artist",
-              play_reference: {
-                query: "opq_ui_test",
-                source_hint: "online_plugin",
-                media_id: "opm_ui_test",
-                title: "Online Song",
-              },
-            },
+            { id: "online:opq_ui_test", title: "Online Song", artist: "Artist" },
           ],
           total: 1,
         },
@@ -676,62 +612,5 @@ describe("HomePage play button regression", () => {
     expect(searchComponent.textContent || "").toContain("E_RESOLVE_NONZERO_EXIT");
     expect(searchComponent.textContent || "").toContain("stage=resolve");
     expect(searchComponent.textContent || "").toContain("rid-online-play-fail");
-  });
-
-  it("ignores fake state from play response — playlist via jellyfin fallback", async () => {
-    // Primary local_library call fails, the fallback jellyfin call
-    // succeeds but also carries a stale state in its response.
-    mockedV1.play
-      .mockResolvedValueOnce({
-        code: 20002,
-        message: "resolve error",
-        data: { error_code: "E_RESOLVE_NONZERO_EXIT", stage: "resolve" },
-        request_id: "rid-play-fail",
-      })
-      .mockResolvedValueOnce({
-        code: 0,
-        message: "ok",
-        data: {
-          status: "playing",
-          device_id: "981257654",
-          source_plugin: "jellyfin",
-          transport: "mina",
-          state: {
-            device_id: "981257654",
-            revision: 888,
-            play_session_id: "ps-fake-fallback",
-            transport_state: "stopped",
-            track: { id: "StaleFallback", title: "StaleFallback" },
-            context: null,
-            position_ms: 0,
-            duration_ms: 0,
-            volume: 10,
-            snapshot_at_ms: 2,
-          },
-        },
-        request_id: "rid-play-fallback-fake-state",
-      });
-
-    const playTooltip = Array.from(container.querySelectorAll(".control-button .tooltip")).find(
-      (el) => (el.textContent || "").trim() === "播放",
-    );
-    const playButton = playTooltip?.parentElement as HTMLElement | null;
-
-    await act(async () => {
-      playButton?.click();
-      await vi.advanceTimersByTimeAsync(3000);
-    });
-
-    const fullText = container.textContent || "";
-    expect(fullText).not.toContain("StaleFallback");
-    expect(fullText).not.toContain("ps-fake-fallback");
-    expect(fullText).toContain("已发送播放");
-
-    // Polling delivers the authoritative real state.
-    await advanceAndFlush(5000);
-
-    const afterPollText = container.textContent || "";
-    expect(afterPollText).toContain("Song A");
-    expect(afterPollText).not.toContain("StaleFallback");
   });
 });

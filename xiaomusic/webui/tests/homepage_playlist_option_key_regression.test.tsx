@@ -3,10 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-vi.mock("../src/services/apiClient", () => ({
-  apiGet: vi.fn(),
-  apiPost: vi.fn(),
-}));
+vi.mock("../src/services/apiClient", async () => (await import("./apiClientMock")).apiClientMock());
 
 const mockedEventSource = vi.hoisted(() => {
   class MockEventSource {
@@ -39,7 +36,8 @@ const mockedEventSource = vi.hoisted(() => {
   return { MockEventSource };
 });
 
-vi.mock("../src/services/v1Api", () => ({
+vi.mock("../src/services/api", () => ({
+  parsePlayerStateEvent: (raw: string) => JSON.parse(raw),
   isApiOk: (out: { code?: number }) => Number(out.code ?? -1) === 0,
   apiErrorText: (out: { message?: string }) => String(out.message || "request failed"),
   apiErrorInfo: (out: { message?: string }) => ({
@@ -48,7 +46,6 @@ vi.mock("../src/services/v1Api", () => ({
     stage: null,
   }),
   addFavorite: vi.fn(),
-  getLibraryMusicInfo: vi.fn(),
   getLibraryPlaylists: vi.fn(),
   getPlayerStreamUrl: vi.fn((deviceId: string) => `http://127.0.0.1:58090/api/v1/player/stream?device_id=${deviceId}`),
   next: vi.fn(),
@@ -90,7 +87,7 @@ import {
   getSystemSettings,
   getLibraryPlaylists,
   setVolume,
-} from "../src/services/v1Api";
+} from "../src/services/api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as typeof globalThis & { EventSource?: typeof mockedEventSource.MockEventSource }).EventSource = mockedEventSource.MockEventSource;
@@ -145,7 +142,7 @@ describe("HomePage song selector key regression", () => {
 
     vi.clearAllMocks();
     (apiGet as ReturnType<typeof vi.fn>).mockImplementation(async (path: string) => {
-      if (path === "/api/auth/status") {
+      if (path === "/api/v2/auth") {
         return { token_valid: true, runtime_auth_ready: true, login_in_progress: false };
       }
       return {};

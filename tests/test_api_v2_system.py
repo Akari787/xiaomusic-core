@@ -212,14 +212,14 @@ def test_settings_patch_changes_only_sent_keys(env, monkeypatch):
             "jellyfin_password": "x",
         },
     )
-    assert out.json()["data"] == {"updated": ["mi_did", "volume"]}
+    assert out.json()["data"] == {"updated": ["mi_did", "volume"], "ignored": []}
     assert calls == [("save", {"volume": 30, "mi_did": "d1,d2"})]
     assert resets == []  # no HTTP server key changed
     client.patch("/api/v2/system/settings", json={"port": 58091})
     assert len(resets) == 1
 
 
-@pytest.mark.parametrize("body", [{}, {"nope": 1}, {"device_ids": "d1"}])
+@pytest.mark.parametrize("body", [{}, {"nope": 1}, {"device_ids": "d1"}, [1]])
 def test_settings_patch_rejects_bad_bodies(env, body):
     client, calls, _ = env
     out = client.patch("/api/v2/system/settings", json=body)
@@ -293,3 +293,21 @@ def test_legacy_http_errors_keep_their_status(env, monkeypatch):
     assert out.status_code == 400
     assert out.json()["message"] == "sync failed"
     assert out.json()["code"] == 40001
+
+
+def test_settings_patch_ignores_read_only_form_fields(env):
+    client, calls, _ = env
+    out = client.patch(
+        "/api/v2/system/settings", json={"volume": 5, "token_available": True}
+    )
+    assert out.json()["data"] == {"updated": ["volume"], "ignored": ["token_available"]}
+    assert calls == [("save", {"volume": 5})]
+
+
+def test_playlist_rows_use_track_ids(env):
+    client, _, _ = env
+    rows = client.get("/api/v2/library/playlists").json()["data"]["playlists"]["L"]
+    assert rows == [
+        {"id": "jellyfin:lemon", "title": "Lemon"},
+        {"id": "i2", "title": "A"},
+    ]

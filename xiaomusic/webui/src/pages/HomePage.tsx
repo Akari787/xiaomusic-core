@@ -1,37 +1,38 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import {
-  addFavorite as v1AddFavorite,
+  addFavorite as apiAddFavorite,
   apiErrorInfo,
-  getDevices as v1GetDevices,
-  getLibraryMusicInfo,
+  getDevices as apiGetDevices,
   getLibraryPlaylists,
-  searchOnline as v1SearchOnline,
+  searchOnline as apiSearchOnline,
   getSystemSettings,
   getSystemStatus,
   getPlayerState,
   getPlayerStateWithStatus,
   getPlayerStreamUrl,
   isApiOk,
-  libraryRefresh as v1LibraryRefresh,
-  next as v1Next,
-  play as v1Play,
-  previous as v1Previous,
+  libraryRefresh as apiLibraryRefresh,
+  next as apiNext,
+  parsePlayerStateEvent,
+  play as apiPlay,
+  previous as apiPrevious,
   saveSystemSettings,
-  setPlayMode as v1SetPlayMode,
-  setShutdownTimer as v1SetShutdownTimer,
-  setVolume as v1SetVolume,
-  stop as v1Stop,
+  setPlayMode as apiSetPlayMode,
+  setShutdownTimer as apiSetShutdownTimer,
+  setVolume as apiSetVolume,
+  stop as apiStop,
   type ApiEnvelope,
   type OnlineSearchItemData,
   type PlayMode,
   type PlayerStateData,
   type PlaylistItem,
   type TransportState,
-} from "../services/v1Api";
+} from "../services/api";
 import {
   buildLinkPlayRequest,
   buildOnlineSearchPlayRequest,
+  buildPlaylistPlayRequest,
 } from "../services/playbackRequestBuilder";
 import { fetchAuthStatus, logoutAuth as logoutAuthRequest, reloadAuthRuntime, type AuthStatus } from "../services/auth";
 import { credentialAgeText } from "../services/credentialAge";
@@ -796,7 +797,7 @@ function usePlayerStream(
     es.onerror = () => handleFailure(generation, did, es);
     es.addEventListener("player_state", (event: MessageEvent) => {
       if (!isCurrent(generation, did, es)) return;
-      try { applySnapshot(JSON.parse(event.data) as PlayerStateData, did); } catch { /* ignore malformed event */ }
+      try { applySnapshot(parsePlayerStateEvent(event.data), did); } catch { /* ignore malformed event */ }
     });
     es.addEventListener("stream_error", () => {
       if (isCurrent(generation, did, es)) handleFailure(generation, did, es);
@@ -1379,10 +1380,10 @@ export function HomePage() {
 
   async function loadDevices() {
     const generation = ++devicesLoadGenerationRef.current;
-    const v1Out = await v1GetDevices();
+    const devicesOut = await apiGetDevices();
     if (!homeMountedRef.current || generation !== devicesLoadGenerationRef.current) return;
-    const rows: Device[] = isApiOk(v1Out)
-      ? (v1Out.data.devices || []).map((d) => ({
+    const rows: Device[] = isApiOk(devicesOut)
+      ? (devicesOut.data.devices || []).map((d) => ({
           did: d.did ?? d.device_id,
           miotDID: d.did ?? d.device_id,
           device_id: d.device_id,
@@ -1552,73 +1553,17 @@ export function HomePage() {
       buildPendingSelectionForPlayback(prev, playlistName, picked, trackId, serverStateRef.current, entityId),
     );
 
-    const contextHint = {
-      context_type: "playlist",
-      context_name: playlistName,
-      context_id: playlistName,
-    };
     const playlistItem = songs.find((item) => item.id === trackId) || null;
-    const resolvedEntityId = String(entityId || playlistItem?.entity_id || pendingSelection?.entityId || "").trim() || undefined;
-    const localLibraryOptions = {
-      title: picked,
-      context_hint: contextHint,
-      source_payload: {
-        source: "local_library",
-        playlist_name: playlistName,
-        music_name: picked,
-        track_name: picked,
-        track_id: trackId ?? undefined,
-        entity_id: resolvedEntityId,
-        context_type: "playlist",
-        context_name: playlistName,
-        context_id: playlistName,
-      },
-    };
-
-    const playResp = await v1Play({
-      device_id: deviceId,
-      query: picked,
-      source_hint: "local_library",
-      options: localLibraryOptions,
-    });
+    const resolvedTrackId =
+      String(entityId || playlistItem?.entity_id || trackId || pendingSelection?.entityId || "").trim() || null;
+    // One play entry: the server finds the track in the playlist and starts
+    // the speaker queue there; a track missing from the playlist is an error.
+    const playResp = await apiPlay(deviceId, buildPlaylistPlayRequest(playlistName, resolvedTrackId, picked));
 
     if (isApiOk(playResp)) {
       markPendingSubmitting();
       setMessage(`已发送播放《${picked}》`);
       return true;
-    }
-
-    const info = await getLibraryMusicInfo(picked);
-    const streamUrl = String(info?.data?.url || "").trim();
-    const durationSeconds = Number(info?.data?.duration_seconds || 0);
-    if (streamUrl) {
-      const fallbackResp = await v1Play({
-        device_id: deviceId,
-        query: streamUrl,
-        source_hint: "jellyfin",
-        options: {
-          title: picked,
-          context_hint: contextHint,
-          source_payload: {
-            source: "jellyfin",
-            playlist_name: playlistName,
-            music_name: picked,
-            track_name: picked,
-            track_id: trackId ?? undefined,
-            entity_id: resolvedEntityId,
-            context_type: "playlist",
-            context_name: playlistName,
-            context_id: playlistName,
-            url: streamUrl,
-            duration_seconds: Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : undefined,
-          },
-        },
-      });
-      if (isApiOk(fallbackResp)) {
-        markPendingSubmitting();
-        setMessage(`已发送播放《${picked}》`);
-        return true;
-      }
     }
 
     const err = apiErrorInfo(playResp);
@@ -1638,7 +1583,7 @@ export function HomePage() {
         // use device-level next/prev to consume the existing snapshot.
         // Do NOT call playPlaylistTrack — that would trigger a new
         // POST /api/v1/play which destroys the shuffle snapshot.
-        const out = action === "previous" ? await v1Previous(did) : await v1Next(did);
+        const out = action === "previous" ? await apiPrevious(did) : await apiNext(did);
         if (isApiOk(out)) {
           setMessage(okText);
           return;
@@ -1653,7 +1598,7 @@ export function HomePage() {
         return;
       }
 
-      const out = action === "previous" ? await v1Previous(did) : await v1Next(did);
+      const out = action === "previous" ? await apiPrevious(did) : await apiNext(did);
       if (isApiOk(out)) {
         setMessage(okText);
         return;
@@ -1710,7 +1655,7 @@ export function HomePage() {
     setSwitchingPlayMode(true);
     try {
       const nextMode = PLAY_MODES[next].value as PlayMode;
-      const out = await v1SetPlayMode(activeDid, nextMode);
+      const out = await apiSetPlayMode(activeDid, nextMode);
       if (isApiOk(out)) {
         setMessage(`已切换为${PLAY_MODES[next].label}`);
         void loadSettingData();
@@ -1724,7 +1669,7 @@ export function HomePage() {
     }
   }
 
-  async function playLink(proxy: boolean) {
+  async function playLink() {
     if (!requireDid()) {
       return;
     }
@@ -1735,20 +1680,10 @@ export function HomePage() {
         return;
       }
 
-      const out = await v1Play(buildLinkPlayRequest(activeDid, url, proxy));
-      const data = (out.data || {}) as Record<string, unknown>;
-      const extra = (data.extra || {}) as Record<string, unknown>;
-      const outcome = (extra.playback_outcome || {}) as Record<string, unknown>;
-      const netAudio = (extra.network_audio || {}) as Record<string, unknown>;
-      const finalPath = String(outcome.final_path || netAudio.mode || "");
-      const fallbackTriggered = Boolean(outcome.fallback_triggered);
+      const out = await apiPlay(activeDid, buildLinkPlayRequest(url));
       if (isApiOk(out)) {
         clearPendingSelection();
-        setMessage(
-          `播放已发送（来源: ${String(data.source_plugin || "unknown")}, 传输: ${String(data.transport || "unknown")}, 路径: ${
-            finalPath || "unknown"
-          }${fallbackTriggered ? "，已触发回退" : ""}${String(data.sid || out.request_id || "") ? `, sid: ${String(data.sid || out.request_id || "")}` : ""}）。点播模式播完会自动停止。`,
-        );
+        setMessage(`播放已发送（来源: ${String(out.data?.source || "unknown")}）。点播模式播完会自动停止。`);
       } else {
         const err = apiErrorInfo(out);
         setMessage(`播放失败：${explainPlaybackError(err.errorCode, err.message, err.stage, out.request_id)}`);
@@ -1765,7 +1700,7 @@ export function HomePage() {
     if (!requireDid()) {
       return;
     }
-    const out = await v1SetShutdownTimer(activeDid, minutes);
+    const out = await apiSetShutdownTimer(activeDid, minutes);
     if (isApiOk(out)) {
       setMessage(`${minutes}分钟后关机已发送`);
       return;
@@ -1783,7 +1718,7 @@ export function HomePage() {
       setMessage("当前没有可收藏的歌曲");
       return;
     }
-    const out = await v1AddFavorite(activeDid, musicName);
+    const out = await apiAddFavorite(String(serverState.track?.id || musicName));
     if (isApiOk(out)) {
       setMessage(`已加入收藏：${musicName}`);
       return;
@@ -1798,7 +1733,7 @@ export function HomePage() {
       setSearchMessage("搜索失败：请输入搜索关键词（error_code=E_INVALID_REQUEST，stage=request，request_id=unknown）");
       return;
     }
-    const out = await v1SearchOnline(kw);
+    const out = await apiSearchOnline(kw);
     if (!isApiOk(out)) {
       const err = apiErrorInfo(out);
       setSearchMessage(formatSearchFeedback("搜索失败", err.errorCode, err.stage, out.request_id, err.message));
@@ -1831,12 +1766,12 @@ export function HomePage() {
     }
     let request;
     try {
-      request = buildOnlineSearchPlayRequest(activeDid, item);
+      request = buildOnlineSearchPlayRequest(item);
     } catch {
       setSearchMessage("无法播放：该搜索结果没有正式播放引用（error_code=E_NO_PLAY_REFERENCE，stage=search，request_id=unknown）");
       return;
     }
-    const out = await v1Play(request);
+    const out = await apiPlay(activeDid, request);
     if (isApiOk(out)) {
       setMessage("已发送播放");
       setShowSearch(false);
@@ -1947,8 +1882,8 @@ export function HomePage() {
   }
 
   async function cleanTempDir() {
-    const out = (await cleanTempDirRequest<{ ret?: string }>()) as { ret?: string };
-    setMessage(out.ret || "临时目录清理已触发");
+    const out = await cleanTempDirRequest<{ cleaned?: boolean; error?: string }>();
+    setMessage(out.cleaned ? "临时目录已清理" : out.error || "临时目录清理失败");
   }
 
   async function onThemeCssFileSelected(file: File | null) {
@@ -2082,7 +2017,7 @@ export function HomePage() {
               <button
                 onClick={() =>
                   void (async () => {
-                    await v1LibraryRefresh();
+                    await apiLibraryRefresh();
                     await loadPlaylists();
                     setMessage("列表已刷新");
                   })()
@@ -2256,7 +2191,7 @@ export function HomePage() {
               tabIndex={0}
               onClick={() =>
                 void (async () => {
-                  await v1LibraryRefresh();
+                  await apiLibraryRefresh();
                   await loadPlaylists();
                   setMessage("列表已刷新");
                 })()
@@ -2364,7 +2299,7 @@ export function HomePage() {
                     if (!requireDid()) {
                       return;
                     }
-                    const out = await v1Stop(activeDid);
+                    const out = await apiStop(activeDid);
                     if (isApiOk(out)) {
                       setMessage("已停止");
                     } else {
@@ -2466,7 +2401,7 @@ export function HomePage() {
               >
                 {title}
                 {it.artist ? ` - ${String(it.artist)}` : ""}
-                {!it.play_reference ? "（暂无正式播放引用）" : ""}
+                {!it.id ? "（暂无正式播放引用）" : ""}
               </button>
             );
           })}
@@ -2474,7 +2409,7 @@ export function HomePage() {
         <div className="component-button-group">
           <button
             onClick={() => void confirmSearch()}
-            disabled={selectedSearchIndex < 0 || !searchResults[selectedSearchIndex]?.play_reference}
+            disabled={selectedSearchIndex < 0 || !searchResults[selectedSearchIndex]?.id}
             title="只有带正式播放引用的结果可以播放"
           >
             确定
@@ -2506,8 +2441,7 @@ export function HomePage() {
           <p>支持两类输入：可直接播放的媒体直链，或 YouTube/B站等网站页面链接（自动识别为网站媒体来源）。</p>
           <input type="text" className="search-input" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} />
           <div className="component-button-group">
-            <button onClick={() => void playLink(false)}>播放链接</button>
-            <button onClick={() => void playLink(true)}>代理播放</button>
+            <button onClick={() => void playLink()}>播放链接</button>
           </div>
         </div>
 
@@ -2535,7 +2469,7 @@ export function HomePage() {
               if (!requireDid()) {
                 return;
               }
-              const out = await v1SetVolume(activeDid, volume);
+              const out = await apiSetVolume(activeDid, volume);
               if (isApiOk(out)) {
                 saveRememberedVolume(activeDid, volume);
                 setMessage("音量已设置");
@@ -2550,7 +2484,7 @@ export function HomePage() {
               if (!requireDid()) {
                 return;
               }
-              const out = await v1SetVolume(activeDid, volume);
+              const out = await apiSetVolume(activeDid, volume);
               if (isApiOk(out)) {
                 saveRememberedVolume(activeDid, volume);
                 setMessage("音量已设置");

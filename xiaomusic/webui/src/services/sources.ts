@@ -1,5 +1,5 @@
 import { apiGetJson, apiPostJson, apiPutJson } from "./apiClient";
-import type { ApiEnvelope } from "./v1Api";
+import type { ApiEnvelope } from "./api";
 
 export type SourceStatus = "active" | "failed" | "disabled";
 export type SourceOrigin = "builtin" | "external";
@@ -61,17 +61,17 @@ async function safePut<T>(path: string, payload: unknown): Promise<ApiEnvelope<T
 }
 
 export async function fetchSources(): Promise<ApiEnvelope<SourcesData>> {
-  return await safeGet<SourcesData>("/api/admin/v1/sources");
+  return await safeGet<SourcesData>("/api/v2/sources");
 }
 
 export async function reloadSources(): Promise<ApiEnvelope<SourcesReloadData>> {
-  return await safePost<SourcesReloadData>("/api/admin/v1/sources/reload", {});
+  return await safePost<SourcesReloadData>("/api/v2/sources/reload", {});
 }
 
 export async function enableSource(name: string): Promise<ApiEnvelope<SourceItem>> {
-  return await safePut<SourceItem>(`/api/admin/v1/sources/${encodeURIComponent(name)}/enable`, {});
+  return await safePut<SourceItem>(`/api/v2/sources/${encodeURIComponent(name)}`, { enabled: true });
 }
 
 export async function disableSource(name: string): Promise<ApiEnvelope<SourceItem>> {
-  return await safePut<SourceItem>(`/api/admin/v1/sources/${encodeURIComponent(name)}/disable`, {});
+  return await safePut<SourceItem>(`/api/v2/sources/${encodeURIComponent(name)}`, { enabled: false });
 }

@@ -1,4 +1,5 @@
-import { apiGet } from "./apiClient";
+import { apiGetJson } from "./apiClient";
+import { unwrap, type ApiEnvelope } from "./envelope";
 
 export type DiagnosticsStatus = "ok" | "degraded" | "failed" | "unknown";
 
@@ -28,5 +29,5 @@ export interface DiagnosticsView {
 }
 
 export async function fetchDiagnostics(): Promise<DiagnosticsView> {
-  return await apiGet<DiagnosticsView>("/diagnostics") as DiagnosticsView;
+  return unwrap(await apiGetJson<ApiEnvelope<DiagnosticsView>>("/api/v2/diagnostics"));
 }

@@ -29,32 +29,32 @@ describe("sources service", () => {
     mockedPut.mockResolvedValue({ code: 0, message: "ok", data: {}, request_id: "rid" });
   });
 
-  it("fetchSources calls GET /api/admin/v1/sources", async () => {
+  it("fetchSources calls GET /api/v2/sources", async () => {
     await fetchSources();
-    expect(mockedGet).toHaveBeenCalledWith("/api/admin/v1/sources");
+    expect(mockedGet).toHaveBeenCalledWith("/api/v2/sources");
     expect(mockedGet).toHaveBeenCalledTimes(1);
   });
 
-  it("reloadSources calls POST /api/admin/v1/sources/reload", async () => {
+  it("reloadSources calls POST /api/v2/sources/reload", async () => {
     await reloadSources();
-    expect(mockedPost).toHaveBeenCalledWith("/api/admin/v1/sources/reload", {});
+    expect(mockedPost).toHaveBeenCalledWith("/api/v2/sources/reload", {});
     expect(mockedPost).toHaveBeenCalledTimes(1);
   });
 
-  it("enableSource calls PUT /api/admin/v1/sources/{name}/enable", async () => {
+  it("enableSource calls PUT /api/v2/sources/{name} enabled=true", async () => {
     await enableSource("test-plugin");
     expect(mockedPut).toHaveBeenCalledWith(
-      "/api/admin/v1/sources/test-plugin/enable",
-      {},
+      "/api/v2/sources/test-plugin",
+      { enabled: true },
     );
     expect(mockedPut).toHaveBeenCalledTimes(1);
   });
 
-  it("disableSource calls PUT /api/admin/v1/sources/{name}/disable", async () => {
+  it("disableSource calls PUT /api/v2/sources/{name} enabled=false", async () => {
     await disableSource("test-plugin");
     expect(mockedPut).toHaveBeenCalledWith(
-      "/api/admin/v1/sources/test-plugin/disable",
-      {},
+      "/api/v2/sources/test-plugin",
+      { enabled: false },
     );
     expect(mockedPut).toHaveBeenCalledTimes(1);
   });
@@ -62,8 +62,8 @@ describe("sources service", () => {
   it("enableSource encodes special characters in name", async () => {
     await enableSource("my plugin/with?special");
     expect(mockedPut).toHaveBeenCalledWith(
-      "/api/admin/v1/sources/my%20plugin%2Fwith%3Fspecial/enable",
-      {},
+      "/api/v2/sources/my%20plugin%2Fwith%3Fspecial",
+      { enabled: true },
     );
   });
 });

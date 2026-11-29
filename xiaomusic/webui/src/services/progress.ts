@@ -1,4 +1,4 @@
-import type { PlayerStateData, TransportState } from "./v1Api";
+import type { PlayerStateData, TransportState } from "./api";
 
 export const PROGRESS_BASELINE_TTL_MS = 30_000;
 export const MAX_INTERPOLATION_MS = 5_000;

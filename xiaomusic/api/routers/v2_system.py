@@ -114,9 +114,27 @@ def _sync(func):
 # ── 4.3 Library and search ─────────────────────────────────────────────
 
 
+def _track_rows(items: Any) -> list[dict[str, Any]]:
+    """Playlist rows keyed by track id (the library entity id) - the same id
+    the state's ``track.id`` carries and ``play`` accepts as target."""
+    return [
+        {"id": str(t.get("entity_id") or t.get("id") or ""), "title": t.get("title")}
+        for t in items or []
+        if isinstance(t, dict)
+    ]
+
+
 @router.get("/library/playlists")
 async def library_playlists():
-    return await _call("library", v1.api_v1_library_playlists)
+    async def run():
+        out = await v1.api_v1_library_playlists()
+        if out.get("code") != 0:
+            return out
+        playlists = (out.get("data") or {}).get("playlists") or {}
+        rows = {name: _track_rows(items) for name, items in playlists.items()}
+        return _api_ok({"playlists": rows}, request_id=out["request_id"])
+
+    return await _call("library", run)
 
 
 @router.get("/library/playlists/{name}")
@@ -128,14 +146,7 @@ async def library_playlist(name: str):
             return out
         if name not in playlists:
             raise HTTPException(status_code=404, detail=f"playlist '{name}' not found")
-        tracks = [
-            {
-                "id": str(t.get("entity_id") or t.get("id") or ""),
-                "title": t.get("title"),
-            }
-            for t in playlists[name]
-            if isinstance(t, dict)
-        ]
+        tracks = _track_rows(playlists[name])
         return _api_ok({"name": name, "tracks": tracks}, request_id=out["request_id"])
 
     return await _call("library", run)
@@ -275,7 +286,7 @@ async def system_settings():
 async def system_settings_patch(request: Request):
     """Change one or more settings (replaces v1 ``settings`` and ``settings/item``).
 
-    Only the keys sent are changed. The save path is v1's full save: the
+    Only the keys sent are changed (unknown keys are ignored and listed). The save path is v1's full save: the
     config is applied, written and the runtime re-initialised, so a single
     key behaves the same as the WebUI's whole-form save.
     """
@@ -302,22 +313,23 @@ async def system_settings_patch(request: Request):
         for key in _JELLYFIN_SECRET_FIELDS:
             settings.pop(key, None)
         config_obj = xm.getconfig()
-        unknown = sorted(
+        # The WebUI sends the whole form back, including read-only fields
+        # (login state, derived values); those are reported, not applied.
+        ignored = sorted(
             k for k in settings if k not in config_obj.__dataclass_fields__
         )
-        if unknown:
-            raise HTTPException(
-                status_code=400, detail=f"unknown settings: {', '.join(unknown)}"
-            )
+        settings = {k: v for k, v in settings.items() if k not in ignored}
         if not settings:
-            return {"updated": []}
+            raise HTTPException(
+                status_code=400, detail="no known setting in the request"
+            )
         await xm.saveconfig(settings)
         if any(config_obj.is_http_server_config(k) for k in settings):
             from xiaomusic.api.app import app
             from xiaomusic.api.dependencies import reset_http_server
 
             reset_http_server(app)
-        return {"updated": sorted(settings)}
+        return {"updated": sorted(settings), "ignored": ignored}
 
     return await _call("settings", run)
 

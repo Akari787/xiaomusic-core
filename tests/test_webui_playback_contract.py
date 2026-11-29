@@ -10,9 +10,17 @@ from pydantic import ValidationError
 
 from xiaomusic.api.app import _handle_validation_exception
 from xiaomusic.api.models.play_request import PlayRequest
-from xiaomusic.api.routers import v1
+from xiaomusic.api.routers import v1, v2
+from xiaomusic.playback.target_router import TargetRoute
 
-_FIXTURE = Path(__file__).parents[1] / "xiaomusic" / "webui" / "src" / "services" / "playback_contract_fixtures.json"
+_FIXTURE = (
+    Path(__file__).parents[1]
+    / "xiaomusic"
+    / "webui"
+    / "src"
+    / "services"
+    / "playback_contract_fixtures.json"
+)
 
 
 def _fixtures() -> dict:
@@ -26,18 +34,43 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
-def test_real_frontend_fixture_payloads_are_accepted_by_real_router(monkeypatch) -> None:
+def test_real_frontend_fixture_payloads_are_accepted_by_real_router(
+    monkeypatch,
+) -> None:
+    """The WebUI's v2 play payloads pass the real v2 request validation."""
+    seen = []
+
     class _Facade:
-        async def play(self, **kwargs):
-            return {"status": "accepted", "device_id": kwargs["device_id"]}
+        async def play_target(self, device_id, route, *, request_id=None):
+            seen.append(route)
+            return {
+                "accepted": True,
+                "source": "jellyfin",
+                "mode": route.mode,
+                "track": {"id": route.entity_id, "title": route.title},
+                "playlist": None,
+            }
 
-        async def build_player_state_snapshot(self, device_id: str):
-            return None
-
-    monkeypatch.setattr(v1, "_get_facade", lambda: _Facade())
+    monkeypatch.setattr(v2, "_get_facade", lambda: _Facade())
+    monkeypatch.setattr(v2, "_require_device", lambda did, rid: None)
+    monkeypatch.setattr(
+        v2,
+        "_selected_route",
+        lambda did, target, playlist: TargetRoute(
+            query=target or "",
+            entity_id=target or "",
+            title=target or "",
+            playlist=playlist or "",
+        ),
+    )
+    app = FastAPI()
+    app.include_router(v2.router)
+    client = TestClient(app)
     for payload in _fixtures().values():
-        response = _client().post("/api/v1/play", json=payload)
-        assert response.status_code != 422, (payload, response.text)
+        response = client.post("/api/v2/devices/did-fixture/play", json=payload)
+        assert response.status_code == 200, (payload, response.text)
+        assert response.json()["code"] == 0, response.text
+    assert len(seen) == len(_fixtures())
 
 
 def test_unknown_options_remain_strictly_rejected() -> None:
@@ -85,7 +118,10 @@ def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> N
         "token": "SECRET_TOKEN",
         "source_payload": {"secret": "value"},
         "context_hint": {"secret": "value"},
-        "play_reference": {"query": "https://signed.invalid/x", "source_hint": "direct_url"},
+        "play_reference": {
+            "query": "https://signed.invalid/x",
+            "source_hint": "direct_url",
+        },
     }
 
     class _PluginManager:
@@ -97,7 +133,9 @@ def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> N
         js_plugin_manager = _PluginManager()
 
         @staticmethod
-        async def get_music_list_online(keyword: str, plugin: str, page: int, limit: int):
+        async def get_music_list_online(
+            keyword: str, plugin: str, page: int, limit: int
+        ):
             return {"success": True, "data": [raw], "total": 1}
 
     monkeypatch.setattr(v1, "_get_xiaomusic", lambda: _XM())
@@ -110,5 +148,11 @@ def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> N
     assert item["play_reference"]["title"] == "Song A"
     assert item["play_reference"]["query"].startswith("opq_")
     assert raw["url"] not in serialized
-    for secret in ("SECRET_COOKIE", "SECRET_TOKEN", "source_payload", "context_hint", "signed.invalid"):
+    for secret in (
+        "SECRET_COOKIE",
+        "SECRET_TOKEN",
+        "source_payload",
+        "context_hint",
+        "signed.invalid",
+    ):
         assert secret not in serialized

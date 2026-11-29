@@ -1,4 +1,4 @@
-import type { PlayerStateData } from "./v1Api";
+import type { PlayerStateData } from "./api";
 
 export type AppliedSnapshotMeta = {
   serverInstanceId: string;

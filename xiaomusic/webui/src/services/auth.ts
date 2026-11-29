@@ -1,6 +1,7 @@
-import { apiGet, apiPost } from "./apiClient";
+import { apiGetJson, apiPostJson } from "./apiClient";
+import { unwrap, type ApiEnvelope } from "./envelope";
 
-// Internal API only: auth/session endpoints are not part of the public v1 contract.
+// Xiaomi account login (API v2 /auth).
 
 export type AuthStatusReason =
   | "healthy"
@@ -40,13 +41,13 @@ export interface AuthStatus {
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatus> {
-  return await apiGet<AuthStatus>("/api/auth/status");
+  return unwrap(await apiGetJson<ApiEnvelope<AuthStatus>>("/api/v2/auth"));
 }
 
 export async function reloadAuthRuntime(): Promise<Record<string, unknown>> {
-  return await apiPost<Record<string, unknown>>("/api/auth/refresh", {});
+  return unwrap(await apiPostJson<ApiEnvelope<Record<string, unknown>>>("/api/v2/auth/refresh", {}));
 }
 
 export async function logoutAuth(): Promise<Record<string, unknown>> {
-  return await apiPost<Record<string, unknown>>("/api/auth/logout", {});
+  return unwrap(await apiPostJson<ApiEnvelope<Record<string, unknown>>>("/api/v2/auth/logout", {}));
 }
