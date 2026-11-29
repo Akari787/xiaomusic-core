@@ -3,6 +3,7 @@
 ### 播放
 
 - 删除语音口令时代没有调用方的播放入口。
+- 修复：通过 API（WebUI）点播歌单里的歌曲时，下发失败直接进入失败状态、不重试。现在与歌单播放一样按失败策略重试同曲、切下一首或降级。没有歌单的单独链接（如 YouTube）仍失败即停，由调用方决定是否重发。
 - 新增 StreamGateway（ADR-0007 第 1 步）：下发给音箱的地址统一改为 `/stream/v1/<did>/<queue>/<index>/<source>/<item>?sig=`，用 `conf/stream_gateway.key` 签名。服务重启后地址仍然有效（此前的 `/proxy` 令牌只存在内存里），只接受自己签发的地址；Jellyfin 地址只含曲目 ID，令牌在服务端拉流时附加，重新登录后旧地址照样能播。本地文件沿用 `/music` 的处理（含 m4a 转码），网络来源由服务端转发并透传 Range。YouTube 中转、电台和 m3u8 暂不经过网关。
 - 新增 SpeakerClient（ADR-0007 第 2 步）：所有发往小米云的音箱命令集中到 `xiaomusic/speaker_client.py`，调用方式、重试与日志标签不变；守护测试保证其他代码不再直接调用 `mina_call` / `miio_call`。删除没有调用方的 `relay/xiaomi_adapter.py`。
 - 音箱拉流时会对同一首歌连发多个请求，网关把它们合并为一条 `track_fetched` 日志，用来确认当前曲目；本步只记录，不改变播放逻辑。

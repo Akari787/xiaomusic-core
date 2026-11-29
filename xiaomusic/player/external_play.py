@@ -187,9 +187,13 @@ class ExternalPlayMixin:
         # Direct and fallback run in this worker under one (c, sid).
         attempt_token = self._capture_lifecycle_token()
         failure_token = attempt_token
+        # A playlist item (v1 play with playlist context) fails like any
+        # playlist track: the failure policy retries, advances or degrades.
+        # A one-off URL is not in the library, so it cannot be retried by
+        # name; it just fails.
+        queue_name = self._external_queue_name()
         try:
             try:
-                queue_name = self._external_queue_name()
                 if queue_name:
                     ret = await self.group_player_play(url, queue_name)
                 else:
@@ -249,11 +253,19 @@ class ExternalPlayMixin:
             raise
         except Exception:
             if not self._is_lifecycle_token_stale(failure_token):
-                self._report_executor_failure(
-                    reason="external_play_failed",
-                    sid=self._play_session_id,
-                    token=failure_token,
-                )
+                if queue_name:
+                    await self._handle_play_failure(
+                        name=queue_name,
+                        sid=self._play_session_id,
+                        reason="player_play_failed",
+                        token=failure_token,
+                    )
+                else:
+                    self._report_executor_failure(
+                        reason="external_play_failed",
+                        sid=self._play_session_id,
+                        token=failure_token,
+                    )
             raise
 
     @staticmethod

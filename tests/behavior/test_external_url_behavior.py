@@ -70,3 +70,39 @@ async def test_api_play_without_context_does_not_auto_advance_into_old_list(monk
         assert len(rig.speaker.played()) == 2, rig.speaker.timeline()
     finally:
         await rig.close()
+
+
+@pytest.mark.asyncio
+async def test_api_playlist_item_dispatch_failure_is_retried(monkeypatch, tmp_path):
+    """A playlist item played through the API fails like any playlist track:
+    the failure policy retries it."""
+    rig = build_rig(monkeypatch, tmp_path, playlists=FOUR)
+    try:
+        rig.speaker.fail("play_by_music_url", True)
+        rig.speaker.fail("play_by_url", True)
+        await rig.play_url("b", "L")
+        await rig.settle(15)
+
+        assert sum(e.endswith("!timeout") for e in rig.speaker.timeline()) == 1
+        assert rig.speaker.played() == ["b"]
+        assert rig.state().phase == PlaybackPhase.PLAYING
+    finally:
+        await rig.close()
+
+
+@pytest.mark.asyncio
+async def test_api_one_off_url_dispatch_failure_is_not_retried(monkeypatch, tmp_path):
+    """A bare URL is not in the library, so it cannot be retried by name:
+    one dispatch, then FAILED; the caller decides whether to resend."""
+    rig = build_rig(monkeypatch, tmp_path, playlists=FOUR)
+    try:
+        rig.speaker.fail("play_by_music_url", True, True, True)
+        rig.speaker.fail("play_by_url", True, True, True)
+        await rig.play_url("b")
+        await rig.settle(30)
+
+        assert sum(e.endswith("!timeout") for e in rig.speaker.timeline()) == 1
+        assert rig.speaker.played() == []
+        assert rig.state().phase == PlaybackPhase.FAILED
+    finally:
+        await rig.close()
