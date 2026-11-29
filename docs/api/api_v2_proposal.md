@@ -227,7 +227,7 @@ POST /api/v2/devices/{device_id}/play
 - `GET /search` 结果里可播放的条目带 `id: "online:<引用>"`，直接作为 `play` 的 `target`。
 - `PATCH /system/settings` 只改传入的键，走 v1 整表保存的路径（应用、写盘、重新初始化）；`device_ids` 转为 `mi_did`，`httpauth_password` 为 `******` 时忽略，Jellyfin 凭据字段丢弃，未知键返回 400。WebUI 没有用 `settings/item`，不单独保留。
 - `GET /auth` 合并 WebUI 用的 `/api/auth/status` 与 v1 的公开状态（同名字段以前者为准）。
-- `GET /diagnostics` = 原 `/diagnostics` + `auth_debug`（7 个 `debug/auth_*`）；带 `device_id` 时附加对该音箱的探测（原 `control/probe`），不带则不向任何设备发命令。
+- `GET /diagnostics` = 原 `/diagnostics` + `auth_debug`（6 个认证调试状态，含原 `debug/auth_*` 与 `debug/miaccount_login_trace`）；带 `device_id` 时附加对该音箱的探测（原 `control/probe`），不带则不向任何设备发命令。
 
 ### 8.3 之后
 
