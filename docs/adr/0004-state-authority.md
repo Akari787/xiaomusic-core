@@ -105,7 +105,7 @@ session_manager.update_state(sid, "stopped", error_code=None)
 
 ## T07 补充决策（2026-07-28）
 
-- `PlaybackRuntimeState.phase` 是运行时播放状态权威；`LifecycleToken` 分别表达 queue session、command generation、track attempt。
+- `PlaybackRuntimeState.phase` 是运行时播放状态权威；`LifecycleToken` 表达 command generation（受理）与 play session（下发）两个计数器（2026-11-29 起，见 ADR-0008；此前还有 queue session、track attempt）。
 - `PlaybackTaskRegistry` 是 playback async task 的 owner；opaque task properties 仅为 test/legacy bridge，不承担 owner 职责。
 - `_last_cmd` 只允许作为 legacy diagnostic/logging，禁止参与 Facade snapshot、failure/retry/completion 判断。
 - `_play_session_id` 只用于 async media session invalidation，不复用为 queue/command/attempt ID。

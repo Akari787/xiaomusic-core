@@ -62,8 +62,8 @@
 每一步都先补行为测试（fake 音箱 + 真网关，见 `tests/behavior/`），全量测试通过，测试服实机验证后再推送。
 
 1. ✅ **受理即取代 + arbiter 优先级**（2026-11-23）：用户命令受理时把当前窗口标记为“已被取代”（`_supersede_queue`，挂在 `_invalidate_manual_navigation` 和手动上下首的受理上），跟随逻辑忽略它的拉流事件；AUTO_NEXT / RETRY 在有用户命令排队（含排在停止之后）时被拒绝（`IntentReceipt.accepted=False`），但用户命令**执行中**仍可提交（失败策略在 PLAY 执行过程中提交 RETRY）。单元测试覆盖规则与接线（撤掉实现时全部失败）。
-2. **切歌代际 → `version`**：手动上下首改为记录执行时的 `version`，删除 `_manual_nav_generation` 和 `navigation_generation` 参数。
-3. **`sid`、`q` 合并为 `version`，删除 `a`、`c`、`LifecycleToken`、屏障检查**。这一步会删掉大量绑定 `(q, c, a)` 的单元测试，事先用行为测试覆盖它们保护的场景（停止期间的各种命令、执行中的取消、过期的后台任务）。
+2. ✅ **切歌代际 → 命令代际**（2026-11-23，按修订改为 `c`）：删除 `_manual_nav_generation` / `_manual_nav_target`。
+3. ✅ **删除 `q`、`a`**（2026-11-29，按修订实施）：`LifecycleToken` = `(command_generation, play_session_id)`，`TaskGeneration` = `(command_generation, session_id)`，屏障检查只看 `sid`；`_playmusic` 与外部点播改为前进 `sid` 后再采集 token；外部点播同一上下文重入时前进一次 `sid`（替代 attempt+1，生产中每个请求都是新上下文，不会触发）。删除 30 条只测 `q` / `a` 的单元测试，改写 106 条（测试改写由慎平完成）。原文：**`sid`、`q` 合并为 `version`，删除 `a`、`c`、`LifecycleToken`、屏障检查**。这一步会删掉大量绑定 `(q, c, a)` 的单元测试，事先用行为测试覆盖它们保护的场景（停止期间的各种命令、执行中的取消、过期的后台任务）。
 4. **mixin 改为对象组合**（ADR-0007 第 6 步剩余部分）：DevicePlayer 持有 SpeakerQueue、PlaybackFollower 等对象，各自只通过 `version` 判断过期。
 
 ## 修订（2026-11-23，实施第 2 步时）
@@ -75,7 +75,7 @@
 3. **新终点：两个计数器**——命令代际 `c`（受理）与队列号 `sid`（下发）。删除 `q`（只在 API 点播时前进，且总与 `sid` 同时前进）和 `a`（一次命令内的多次下发只发生在 API 点播的备用地址，且是同一协程里顺序进行），`LifecycleToken` 收缩为 `(c, sid)`，屏障检查改为只看 `sid`。
 4. **“已被取代”标记**（第 1 步）保留：它补上的是“`c` 已前进、`sid` 尚未前进”的那段时间。
 
-剩余工作（删除 `q`、`a`，收缩 `LifecycleToken`）会改写约 220 处绑定 `(q, c, a)` 的旧单元测试，先等 Akari 确认修订后的方向再做。
+Akari 2026-11-29 确认本修订；第 3 步已按此完成。
 
 ## 后果
 

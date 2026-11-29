@@ -347,6 +347,27 @@ def test_real_init_full_lifecycle_sequence():
     assert d._is_lifecycle_token_stale(token)
 
 
+def test_two_devices_independent_lifecycle():
+    d1 = _make_device_via_new("d1")
+    d2 = _make_device_via_new("d2")
+    d1._accept_command(updated_at=1.0)
+    d1._play_session_id += 1
+    assert d1.get_runtime_state().command_generation == 1
+    assert d2.get_runtime_state().command_generation == 0
+    assert d2._play_session_id == 0
+
+
+def test_real_init_two_devices_independent_lifecycle():
+    xm = _fake_xm()
+    d1 = XiaoMusicDevice(xm, Device(did="d1", device_id="d1", hardware="OH2P", name="A", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={}), group_name="g")
+    d2 = XiaoMusicDevice(xm, Device(did="d2", device_id="d2", hardware="OH2P", name="B", play_type=PLAY_TYPE_ALL, cur_playlist="全部", playlist2music={}), group_name="g")
+    d1._accept_command(updated_at=1.0)
+    d1._bump_play_session("test")
+    assert d1.get_runtime_state().command_generation == 1
+    assert d2.get_runtime_state().command_generation == 0
+    assert d2._play_session_id == 0
+
+
 # ── _begin_runtime_play_request wrapper tests ────────────────────────
 
 

@@ -29,7 +29,7 @@
 | 当前设备队列快照 | `XiaoMusicDevice._play_list_items` | session 内稳定，不随 next/previous 重建 |
 | 当前索引 | `XiaoMusicDevice._current_index` | next/previous 的唯一位置指针 |
 | 当前播放 session | `XiaoMusicDevice._play_session_id` | 仅作为 async media session invalidation id，使旧 timer、确认任务和异步回调失效；不承担 queue/command/attempt 语义 |
-| runtime phase / lifecycle | `PlaybackRuntimeState` + `LifecycleToken` | runtime phase 是播放状态权威；token 拆分 queue session、command generation、track attempt |
+| runtime phase / lifecycle | `PlaybackRuntimeState` + `LifecycleToken` | runtime phase 是播放状态权威；token = (command generation, play session)，见 ADR-0008 |
 | 异步播放任务 | `PlaybackTaskRegistry` | 每类任务唯一 owner；retry 不允许裸 `asyncio.create_task` |
 | 持久播放模式 | `device.play_type` | 用户设备偏好，例如随机、全部循环、单曲循环 |
 | 单次随机请求 | `PlayOptions.shuffle` | 只影响本次新 session，不修改 `device.play_type` |
