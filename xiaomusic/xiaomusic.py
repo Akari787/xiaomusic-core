@@ -510,6 +510,9 @@ class XiaoMusic:
             minute = chinese_to_number(str(arg1))
         return await self.device_manager.devices[did].stop_after_minute(minute)
 
+    def cancel_stop_timer(self, did="", **kwargs) -> bool:
+        return self.device_manager.devices[did].cancel_stop_timer()
+
     def _resolve_current_track_reference(self, did: str, fallback: str = "") -> str:
         device_player = getattr(getattr(self, "device_manager", None), "devices", {}).get(did)
         if device_player is not None:

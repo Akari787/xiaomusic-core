@@ -67,6 +67,10 @@ def client(monkeypatch):
         async def stop_after_minute(self, **kwargs):
             calls.append(("timer", kwargs))
 
+        def cancel_stop_timer(self, **kwargs):
+            calls.append(("cancel_timer", kwargs))
+            return True
+
     class Facade:
         async def play_target(self, did, route, *, request_id=None):
             calls.append(("play", did, route))
@@ -232,13 +236,10 @@ def test_controls_validation_failure(client, path, body):
 
 def test_zero_sleep_timer_cancels_without_scheduling_stop(client):
     api, calls = client
-    player = v2._get_xiaomusic().device_manager.devices["did-1"]
-    player._stop_timer = object()
     out = api.put("/api/v2/devices/did-1/sleep-timer", json={"minutes": 0})
     assert out.status_code == 200
     assert out.json()["data"]["minutes"] == 0
-    assert player._stop_timer is None
-    assert calls == []
+    assert calls == [("cancel_timer", {"did": "did-1"})]  # no stop_after_minute(0)
 
 
 @pytest.mark.asyncio
@@ -250,9 +251,12 @@ async def test_zero_sleep_timer_cancels_owned_task(monkeypatch):
         TaskKind.STOP_TIMER, TaskGeneration(), asyncio.Event().wait()
     )
     assert task is not None
+    device.log = SimpleNamespace(info=lambda *a, **k: None)
+    devices = {"did-1": device}
     xm = SimpleNamespace(
         did_exist=lambda did: did == "did-1",
-        device_manager=SimpleNamespace(devices={"did-1": device}),
+        device_manager=SimpleNamespace(devices=devices),
+        cancel_stop_timer=lambda did: devices[did].cancel_stop_timer(),
     )
     monkeypatch.setattr(v2, "_get_xiaomusic", lambda: xm)
     out = await v2.sleep_timer("did-1", SleepTimerRequest(minutes=0))

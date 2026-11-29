@@ -174,3 +174,24 @@ async def test_events_reuse_player_channel_and_push_config_changes(monkeypatch):
     assert not xm.event_bus._subscribers[DEVICE_CONFIG_CHANGED]
     assert not xm.event_bus._subscribers[PLAYER_STATE_CHANGED]
     assert not v1._player_stream_channels
+
+
+def test_playlist_index_is_library_position_not_dispatch_position():
+    """Random mode shuffles the dispatch order (and stop resets it), so the
+    public index is the track's place in the playlist as listed."""
+    xm, _player = _environment()
+    snapshot = _snapshot()
+    snapshot["track"] = {"entity_id": "jellyfin:d", "title": "D", "source": "jellyfin"}
+    snapshot["context"] = {"name": "L", "current_index": 3}  # dispatch order
+    state = v2._state_projection(snapshot, xm)
+    assert state["playlist"] == {"name": "L", "index": 1, "length": 5}
+    assert [t["title"] for t in state["up_next"]] == ["E", "A", "B"]
+
+
+def test_playlist_index_falls_back_to_title_and_none_when_absent():
+    xm, _player = _environment()
+    snapshot = _snapshot()
+    snapshot["track"] = {"title": "B", "source": "local_library"}
+    assert v2._state_projection(snapshot, xm)["playlist"]["index"] == 3
+    snapshot["track"] = {"title": "not in list", "source": "direct_url"}
+    assert v2._state_projection(snapshot, xm)["playlist"]["index"] is None

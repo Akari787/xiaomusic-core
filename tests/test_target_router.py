@@ -208,3 +208,31 @@ def test_no_target_or_playlist_is_400(library):
     with pytest.raises(TargetRouteError) as exc:
         route_target("", "", music_library=library)
     assert exc.value.status_code == 400
+
+
+def test_playlist_route_reports_library_position_and_length(library):
+    route = route_target("jellyfin:b", "L", music_library=library)
+    assert (route.playlist_index, route.playlist_length) == (1, 2)
+    single = route_target("jellyfin:b", None, music_library=library)
+    assert (single.playlist_index, single.playlist_length) == (None, None)
+
+
+def test_play_result_reports_track_source_and_playlist_position(library):
+    from xiaomusic.playback.facade import PlaybackFacade
+
+    route = route_target("jellyfin:b", "L", music_library=library)
+    out = PlaybackFacade._target_result(
+        route, {"source_plugin": "jellyfin"}, accepted=True
+    )
+    assert out["track"]["source"] == "jellyfin"
+    assert out["playlist"] == {"name": "L", "index": 1, "length": 2}
+    direct = PlaybackFacade._target_result(
+        route_target("https://x.test/a.m3u8", None, music_library=library),
+        {"source_plugin": "direct_url"},
+        accepted=True,
+    )
+    assert (direct["source"], direct["track"]["source"], direct["playlist"]) == (
+        "direct",
+        "direct",
+        None,
+    )

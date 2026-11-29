@@ -781,8 +781,17 @@ class PlaybackFacade:
             "track": {
                 "id": route.entity_id or str(media.get("media_id") or ""),
                 "title": route.title or str(media.get("title") or ""),
+                "source": public_source or None,
             },
-            "playlist": {"name": route.playlist} if route.playlist else None,
+            "playlist": (
+                {
+                    "name": route.playlist,
+                    "index": route.playlist_index,
+                    "length": route.playlist_length,
+                }
+                if route.playlist
+                else None
+            ),
         }
 
     async def play_target(

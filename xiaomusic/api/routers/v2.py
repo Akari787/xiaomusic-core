@@ -217,9 +217,8 @@ async def sleep_timer(device_id: str, data: SleepTimerRequest):
     try:
         xm = _require_device(device_id, rid)
         if data.minutes == 0:
-            # The legacy stop_after_minute(0) schedules an immediate stop.
-            # Its existing task-ownership setter cancels without starting one.
-            xm.device_manager.devices[device_id]._stop_timer = None
+            # stop_after_minute(0) would stop right away; v2 0 means cancel.
+            xm.cancel_stop_timer(did=device_id)
         else:
             await xm.stop_after_minute(did=device_id, arg1=data.minutes)
         return _api_ok(
@@ -275,6 +274,24 @@ def _up_next(
     return out
 
 
+def _member_index(members: list[dict[str, Any]], track: dict[str, Any] | None):
+    """Position of the current track in the playlist as the library lists it.
+
+    The device's own index points into the dispatch order, which random mode
+    shuffles (and resets on stop), so it is not a stable public position.
+    """
+    if not track:
+        return None
+    track_id, title = track.get("id") or "", track.get("title") or ""
+    for i, member in enumerate(members):
+        if track_id and track_id in {member.get("entity_id"), member.get("item_id")}:
+            return i
+    for i, member in enumerate(members):
+        if title and title in {member.get("legacy_name"), member.get("display_name")}:
+            return i
+    return None
+
+
 def _state_projection(snapshot: dict[str, Any], xm: Any) -> dict[str, Any]:
     did = str(snapshot.get("device_id") or "")
     device = getattr(getattr(xm, "device_manager", None), "devices", {}).get(did)
@@ -294,13 +311,18 @@ def _state_projection(snapshot: dict[str, Any], xm: Any) -> dict[str, Any]:
         }
     context = snapshot.get("context") or None
     playlist_name = str(context.get("name") or "") if isinstance(context, dict) else ""
-    index = context.get("current_index") if isinstance(context, dict) else None
+    # Dispatch position (the shuffled order in random mode); only for up_next.
+    dispatch_index = context.get("current_index") if isinstance(context, dict) else None
     library = getattr(xm, "music_library", None)
     members = (
         library.get_playlist_items(playlist_name) if library and playlist_name else []
     )
     playlist = (
-        {"name": playlist_name, "index": index, "length": len(members)}
+        {
+            "name": playlist_name,
+            "index": _member_index(members, public_track),
+            "length": len(members),
+        }
         if playlist_name
         else None
     )
@@ -335,7 +357,9 @@ def _state_projection(snapshot: dict[str, Any], xm: Any) -> dict[str, Any]:
             "duration_ms": int(snapshot.get("duration_ms") or 0),
             "volume": int(snapshot.get("volume") or 0),
             "play_mode": _PLAY_MODES.get(mode_value, "all"),
-            "up_next": _up_next(xm, device, playlist_name, index) if device else [],
+            "up_next": (
+                _up_next(xm, device, playlist_name, dispatch_index) if device else []
+            ),
             "error": failure,
             "snapshot_at_ms": int(snapshot.get("snapshot_at_ms") or 0),
         }

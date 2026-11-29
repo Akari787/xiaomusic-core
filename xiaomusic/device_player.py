@@ -1092,10 +1092,16 @@ class XiaoMusicDevice(
         self.log.info(f"group_force_stop_xiaoai {device_id_list} {results}")
         return results
 
+    def cancel_stop_timer(self) -> bool:
+        """取消定时关机；返回是否确有定时器被取消。"""
+        cancelled = bool(self._ensure_playback_tasks().cancel(TaskKind.STOP_TIMER))
+        if cancelled:
+            self.log.info("关机定时器已取消")
+        return cancelled
+
     async def stop_after_minute(self, minute: int):
         """定时关机"""
-        if self._ensure_playback_tasks().cancel(TaskKind.STOP_TIMER):
-            self.log.info("关机定时器已取消")
+        self.cancel_stop_timer()
 
         async def _do_stop():
             await asyncio.sleep(minute * 60)

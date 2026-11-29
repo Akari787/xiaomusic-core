@@ -28,6 +28,10 @@ class TargetRoute:
     playlist: str = ""
     item_id: str = ""
     source_payload: dict[str, Any] = field(default_factory=dict)
+    # Position in the playlist as the library lists it (not the shuffled
+    # dispatch order) and the playlist's length; None without a playlist.
+    playlist_index: int | None = None
+    playlist_length: int | None = None
 
     @property
     def mode(self) -> str:
@@ -208,4 +212,6 @@ def route_target(
         playlist=playlist,
         item_id=str(selected.get("item_id") or "") if selected else "",
         source_payload=payload,
+        playlist_index=members.index(selected) if playlist and selected else None,
+        playlist_length=len(members) if playlist else None,
     )
