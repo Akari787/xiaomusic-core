@@ -1039,17 +1039,6 @@ class XiaoMusicDevice(
             self.update_playlist()
         await self._on_play_type_changed_for_queue(play_type)
 
-    async def play_music_list(self, list_name, music_name):
-        """播放指定播放列表"""
-        self._invalidate_manual_navigation(reason="play_music_list")
-        self._last_cmd = "play_music_list"
-        self.device.cur_playlist = list_name
-        self.update_playlist()
-        if not music_name:
-            music_name = self.device.playlist2music.get(list_name, "")
-        self.log.info(f"开始播放列表{list_name} {music_name}")
-        return await self._play(music_name)
-
     async def stop(self, arg1=""):
         """停止播放。Phase eligibility first, then accept and arbiter submit.
 

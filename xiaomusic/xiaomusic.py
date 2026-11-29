@@ -483,42 +483,6 @@ class XiaoMusic:
 
     # ===========================================================
 
-    def _find_real_music_list_name(self, list_name):
-        """模糊搜索播放列表名称（委托给 music_library）"""
-        return self.music_library.find_real_music_list_name(list_name)
-
-    async def do_play_music_list(self, did, list_name, music_name=""):
-        # 查找并获取真实的音乐列表名称
-        list_name = self._find_real_music_list_name(list_name)
-        # 检查音乐列表是否存在，如果不存在则进行语音提示并返回
-        if list_name not in self.music_library.music_list:
-            self.log.info("播放列表 %s 不存在", list_name)
-            return False
-
-        # 调用设备播放音乐列表的方法
-        return await self.device_manager.devices[did].play_music_list(
-            list_name, music_name
-        )
-
-    # 口令:播放歌曲
-    async def play(self, did="", arg1="", **kwargs):
-        parts = arg1.split("|")
-        search_key = parts[0]
-        name = parts[1] if len(parts) > 1 else search_key
-        if not name:
-            name = search_key
-
-        # 语音播放会根据歌曲匹配更新当前播放列表
-        return await self.do_play(did, name, search_key)
-
-    # 网页面板搜索播放
-    async def do_play(self, did, name, search_key=""):
-        return await self.device_manager.devices[did].play(name, search_key)
-
-    # 口令:播放本地歌曲
-    async def playlocal(self, did="", arg1="", **kwargs):
-        return await self.device_manager.devices[did].playlocal(arg1)
-
     # 口令:下一首
     async def play_next(self, did="", **kwargs):
         return await self.device_manager.devices[did].play_next()

@@ -127,8 +127,8 @@ async def test_play_right_after_stop_plays(monkeypatch, tmp_path):
         await rig.play_playlist("L", "a")
         await rig.settle(5)
         await rig.player.stop(arg1="notts")
-        # The production entry (v1 API); it queues behind the stop barrier.
-        await rig.play_url("c", "L")
+        # The playlist helper uses the v1 API path and queues behind the stop barrier.
+        await rig.play_playlist("L", "c")
         await rig.settle(10)
 
         assert [q[0] for q in rig.speaker.queues()] == ["a", "c"]

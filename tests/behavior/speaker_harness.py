@@ -305,7 +305,9 @@ class Rig:
 
     # -- public driving helpers -----------------------------------------
     async def play_playlist(self, list_name: str, song: str = "") -> Any:
-        return await self.player.play_music_list(list_name, song)
+        if not song:
+            song = self.library.music_list[list_name][0]
+        return await self.play_url(song, list_name)
 
     async def play_url(self, song: str, playlist: str = "", **context_extra) -> Any:
         """The v1 API path: a pre-resolved URL with optional playlist context,
