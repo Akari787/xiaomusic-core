@@ -220,6 +220,15 @@ POST /api/v2/devices/{device_id}/play
 
 第 4.3–4.5 节。大多是把现有处理函数挂到新路径、统一请求/响应格式；`PATCH /system/settings` 合并 `settings` 与 `settings/item`；`/diagnostics` 合并 `control/probe` 与 6 个 `debug/auth_*`。
 
+实施记录（2026-11-29，`xiaomusic/api/routers/v2_system.py`）：
+
+- 旧处理函数的几种返回形状（v1 外壳、`success/error`、原样 dict、HTTPException）统一转成 `{code, message, data, request_id}`；下载日志仍是文件。
+- 收藏改为按曲目 ID 操作，不再需要设备（v1 是“当前在播的歌”）；ID 不在曲库里返回 404。曲目 ID 可含 `/`（`local:/app/music/…`）。
+- `GET /search` 结果里可播放的条目带 `id: "online:<引用>"`，直接作为 `play` 的 `target`。
+- `PATCH /system/settings` 只改传入的键，走 v1 整表保存的路径（应用、写盘、重新初始化）；`device_ids` 转为 `mi_did`，`httpauth_password` 为 `******` 时忽略，Jellyfin 凭据字段丢弃，未知键返回 400。WebUI 没有用 `settings/item`，不单独保留。
+- `GET /auth` 合并 WebUI 用的 `/api/auth/status` 与 v1 的公开状态（同名字段以前者为准）。
+- `GET /diagnostics` = 原 `/diagnostics` + `auth_debug`（7 个 `debug/auth_*`）；带 `device_id` 时附加对该音箱的探测（原 `control/probe`），不带则不向任何设备发命令。
+
 ### 8.3 之后
 
 WebUI 切到 v2 → 改 Node-RED 两个函数节点（先问 Akari）→ 观察日志 → 删除 v1、旧式接口，以及随之不再需要的外部点播上下文登记和设备层 / coordinator 层两套重复的备用地址回退（ADR-0008 第 4 步）。

@@ -82,3 +82,8 @@ class StateV2Response(BaseModel):
     up_next: list[UpNextTrack]
     error: str | None
     snapshot_at_ms: int
+
+
+class SourceToggleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool

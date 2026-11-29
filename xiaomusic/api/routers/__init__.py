@@ -29,6 +29,7 @@ def register_routers(app):
         system,
         v1,
         v2,
+        v2_system,
     )
 
     auth_dep = _verification_dependency()
@@ -39,6 +40,7 @@ def register_routers(app):
     # 正式维护的 API v1 命名空间。
     app.include_router(v1.router, tags=["API v1"], dependencies=[auth_dep])
     app.include_router(v2.router, tags=["API v2"], dependencies=[auth_dep])
+    app.include_router(v2_system.router, tags=["API v2"], dependencies=[auth_dep])
 
     # Admin API v1: source management, auth status (WebUI-visible, in schema).
     app.include_router(admin.router, tags=["Admin API v1"], dependencies=[auth_dep])
