@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.facade import PlaybackFacade
 from xiaomusic.playback.runtime_state import (
     PlaybackPhase,
@@ -368,8 +369,7 @@ async def test_e_runtime_getter_raises_legacy_unchanged() -> None:
         _play_session_id = 3
         _current_index = 0
         _last_cmd = "play"
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
         is_playing = True
         _next_timer = None
 
@@ -420,8 +420,7 @@ async def test_e_no_runtime_getter_legacy_unchanged() -> None:
         _play_session_id = 4
         _current_index = 0
         _last_cmd = "play"
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
         is_playing = True
         _next_timer = None
 
@@ -469,8 +468,7 @@ async def test_e_runtime_getter_returns_wrong_type_legacy_unchanged() -> None:
         _play_session_id = 5
         _current_index = 0
         _last_cmd = "play"
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
         is_playing = True
         _next_timer = None
 

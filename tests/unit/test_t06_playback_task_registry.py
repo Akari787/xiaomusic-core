@@ -22,6 +22,7 @@ import pytest
 
 from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
     PlaybackPhase,
@@ -323,11 +324,7 @@ def real_device():
     d._manual_nav_generation = 0
     d._manual_nav_target = None
 
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._timer_expiry_false_count = 0
     d._bg_confirm_false_count = 0

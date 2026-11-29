@@ -17,6 +17,7 @@ from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
 from xiaomusic.events import PLAYER_STATE_CHANGED
 from xiaomusic.playback.command_arbiter import DeviceCommandArbiter, IntentKind
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
     PlaybackPhase,
@@ -38,11 +39,7 @@ def _make_device_via_new(device_id="did-test") -> XiaoMusicDevice:
     d.is_playing = False
     d._start_time = 0
     d._duration = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._next_timer = None
     d._autonext_guard_task = None
@@ -2530,11 +2527,7 @@ async def test_failure_retry_stale_after_backoff_has_no_side_effects(
     token = d._capture_lifecycle_token()
     d.is_playing = True
     d._last_cmd = "play"
-    d._degraded = False
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     calls = {"status": 0, "play": 0, "next": 0}
 
     async def _status():
@@ -3423,9 +3416,9 @@ async def test_mark_stale_during_refresh_volume_blocks_all_writes(mutation_fn):
         {"name": name, "sid": sid}
     )
 
-    d._play_failed_cnt = 3
-    d._play_fail_first_ts = 999.0
-    d._play_fail_last_reason = "before"
+    d.failures.count = 3
+    d.failures.first_failed_at = 999.0
+    d.failures.last_reason = "before"
 
     token = d._capture_lifecycle_token()
     sid = d._play_session_id
@@ -3456,9 +3449,9 @@ async def test_mark_stale_during_refresh_volume_blocks_all_writes(mutation_fn):
     assert timer_secs == [], f"[{mutation_fn}] timer_secs={timer_secs}"
     assert duration_probe_calls == [], f"[{mutation_fn}] duration_probe_calls={duration_probe_calls}"
     assert PLAYER_STATE_CHANGED not in events_published, f"[{mutation_fn}] events={events_published}"
-    assert d._play_failed_cnt == 0
-    assert d._play_fail_first_ts == 0.0
-    assert d._play_fail_last_reason == ""
+    assert d.failures.count == 0
+    assert d.failures.first_failed_at == 0.0
+    assert d.failures.last_reason == ""
     assert d._start_time > 0
 
 

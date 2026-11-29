@@ -17,6 +17,7 @@ import pytest
 from tests.player_source import player_source_file
 from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
     PlaybackPhase,
@@ -72,11 +73,7 @@ def _make_device() -> XiaoMusicDevice:
     d.is_playing = False
     d._start_time = 0
     d._duration = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._next_timer = None
     d._autonext_guard_task = None
@@ -168,22 +165,22 @@ def _enter_failed(
 def _snapshot_all_legacy(d: XiaoMusicDevice) -> dict:
     """Snapshot all legacy failure-related fields."""
     return {
-        "cnt": d._play_failed_cnt,
-        "first_ts": d._play_fail_first_ts,
-        "reason": d._play_fail_last_reason,
-        "degraded": d._degraded,
-        "degraded_notified": d._degraded_notified,
+        "cnt": d.failures.count,
+        "first_ts": d.failures.first_failed_at,
+        "reason": d.failures.last_reason,
+        "degraded": d.failures.degraded,
+        "degraded_notified": d.failures.degraded_notified,
     }
 
 
 def _assert_legacy_unchanged(d: XiaoMusicDevice, snap: dict, label: str = ""):
     """Assert all legacy failure fields match snapshot."""
     prefix = f"[{label}] " if label else ""
-    assert d._play_failed_cnt == snap["cnt"], f"{prefix}cnt changed"
-    assert d._play_fail_first_ts == snap["first_ts"], f"{prefix}first_ts changed"
-    assert d._play_fail_last_reason == snap["reason"], f"{prefix}reason changed"
-    assert d._degraded == snap["degraded"], f"{prefix}degraded changed"
-    assert d._degraded_notified == snap["degraded_notified"], f"{prefix}degraded_notified changed"
+    assert d.failures.count == snap["cnt"], f"{prefix}cnt changed"
+    assert d.failures.first_failed_at == snap["first_ts"], f"{prefix}first_ts changed"
+    assert d.failures.last_reason == snap["reason"], f"{prefix}reason changed"
+    assert d.failures.degraded == snap["degraded"], f"{prefix}degraded changed"
+    assert d.failures.degraded_notified == snap["degraded_notified"], f"{prefix}degraded_notified changed"
 
 
 # ── Test A: DISPATCHING failure → FAILED, runtime/legacy count=1, reason一致 ──
@@ -206,9 +203,9 @@ async def test_A_dispatching_failure_count1_reason_match():
     assert s.failure.reason == "player_play_failed"
     assert s.failure.degraded is False
     assert s.failure.last_failed_at is not None
-    assert d._play_failed_cnt == 1
-    assert d._play_fail_last_reason == "player_play_failed"
-    assert d._play_fail_first_ts > 0
+    assert d.failures.count == 1
+    assert d.failures.last_reason == "player_play_failed"
+    assert d.failures.first_failed_at > 0
 
 
 # ── Test B: 连续5个合法失败 → count=5, degraded=true, 不双计 ──
@@ -239,8 +236,8 @@ async def test_B_five_consecutive_failures_degrades_without_double_count():
     assert s.failure is not None
     assert s.failure.count == 5
     assert s.failure.degraded is True
-    assert d._play_failed_cnt == 5
-    assert d._degraded is True
+    assert d.failures.count == 5
+    assert d.failures.degraded is True
 
 
 # ── Test C: elapsed>=60 单次新失败标degraded且count正确 ──
@@ -250,8 +247,8 @@ async def test_C_elapsed_60s_marks_degraded_on_single_failure():
     """When first_fail_ts >= 60s ago, a single new failure degrades with count=1."""
     d = _make_device()
     token = _enter_dispatching(d)
-    d._play_fail_first_ts = time.time() - 65
-    d._play_failed_cnt = 0
+    d.failures.first_failed_at = time.time() - 65
+    d.failures.count = 0
 
     await d._handle_play_failure(
         name="song1", sid=d._play_session_id, reason="slow_fail", token=token
@@ -263,8 +260,8 @@ async def test_C_elapsed_60s_marks_degraded_on_single_failure():
     assert s.failure.count == 1
     assert s.failure.degraded is True
     assert s.failure.reason == "slow_fail"
-    assert d._play_failed_cnt == 1
-    assert d._degraded is True
+    assert d.failures.count == 1
+    assert d.failures.degraded is True
 
 
 # ── Test D: stale (command/sid) 二维参数化零写 ────────────────────────
@@ -365,11 +362,10 @@ async def test_E1_play_preserves_existing_failure():
     asserting."""
     d = _make_device()
     _enter_failed(d, count=3, reason="prev_err", degraded=False)
-    d._play_failed_cnt = 3
-    d._play_fail_last_reason = "prev_err"
-    d._play_fail_first_ts = time.time() - 30
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures.count = 3
+    d.failures.last_reason = "prev_err"
+    d.failures.first_failed_at = time.time() - 30
+    d.failures = FailureTracker()
     leg_before = _snapshot_all_legacy(d)
 
     # Stub _play to fail immediately (return False)
@@ -399,11 +395,11 @@ async def test_E2_playlocal_preserves_existing_failure():
     runs in arbiter background."""
     d = _make_device()
     _enter_failed(d, count=2, reason="local_err", degraded=True)
-    d._play_failed_cnt = 2
-    d._play_fail_last_reason = "local_err"
-    d._play_fail_first_ts = time.time() - 50
-    d._degraded = True
-    d._degraded_notified = True
+    d.failures.count = 2
+    d.failures.last_reason = "local_err"
+    d.failures.first_failed_at = time.time() - 50
+    d.failures.degraded = True
+    d.failures.degraded_notified = True
     leg_before = _snapshot_all_legacy(d)
 
     # Stub _play_internal to fail immediately
@@ -455,11 +451,10 @@ async def test_F1_mark_play_started_clears_all():
     token = d._capture_lifecycle_token()
 
     # Set matching legacy failure
-    d._play_failed_cnt = 1
-    d._play_fail_first_ts = time.time() - 10
-    d._play_fail_last_reason = "err1"
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures.count = 1
+    d.failures.first_failed_at = time.time() - 10
+    d.failures.last_reason = "err1"
+    d.failures = FailureTracker()
     d.is_playing = True
 
     # confirm_playing_for_attempt: enters PLAYING, clears runtime failure
@@ -471,11 +466,11 @@ async def test_F1_mark_play_started_clears_all():
     await d._mark_play_started(
         name="recover", sid=d._play_session_id, cur_playlist="全部", token=token,
     )
-    assert d._play_failed_cnt == 0
-    assert d._play_fail_first_ts == 0.0
-    assert d._play_fail_last_reason == ""
-    assert d._degraded is False
-    assert d._degraded_notified is False
+    assert d.failures.count == 0
+    assert d.failures.first_failed_at == 0.0
+    assert d.failures.last_reason == ""
+    assert d.failures.degraded is False
+    assert d.failures.degraded_notified is False
 
 
 @pytest.mark.asyncio
@@ -484,11 +479,10 @@ async def test_F2_external_url_play_started_clears_all():
     d = _make_device()
     # Build DISPATCHING with existing failure via real wrapper chain
     _enter_failed(d, count=2, reason="ext_err", degraded=False)
-    d._play_failed_cnt = 2
-    d._play_fail_last_reason = "ext_err"
-    d._play_fail_first_ts = time.time() - 20
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures.count = 2
+    d.failures.last_reason = "ext_err"
+    d.failures.first_failed_at = time.time() - 20
+    d.failures = FailureTracker()
 
     # Now re-enter a new dispatch in DISPATCHING
     d._accept_command(updated_at=time.time())
@@ -512,11 +506,11 @@ async def test_F2_external_url_play_started_clears_all():
     assert result is True
     assert d.get_runtime_state().phase == PlaybackPhase.PLAYING
     assert d.get_runtime_state().failure is None
-    assert d._play_failed_cnt == 0
-    assert d._play_fail_first_ts == 0.0
-    assert d._play_fail_last_reason == ""
-    assert d._degraded is False
-    assert d._degraded_notified is False
+    assert d.failures.count == 0
+    assert d.failures.first_failed_at == 0.0
+    assert d.failures.last_reason == ""
+    assert d.failures.degraded is False
+    assert d.failures.degraded_notified is False
 
 
 @pytest.mark.asyncio
@@ -525,9 +519,9 @@ async def test_F3_stale_external_does_not_clear():
     d = _make_device()
     # Build DISPATCHING with failure
     _enter_failed(d, count=1, reason="ext_stale", degraded=False)
-    d._play_failed_cnt = 1
-    d._play_fail_last_reason = "ext_stale"
-    d._play_fail_first_ts = time.time() - 5
+    d.failures.count = 1
+    d.failures.last_reason = "ext_stale"
+    d.failures.first_failed_at = time.time() - 5
     leg_before = _snapshot_all_legacy(d)
 
     # Re-enter DISPATCHING
@@ -562,11 +556,10 @@ async def test_G_failed_stop_preserves_failure():
     """FAILED → stop() → STOPPING → STOPPED with failure preserved."""
     d = _make_device()
     _enter_failed(d, count=2, reason="some_err", degraded=False)
-    d._play_failed_cnt = 2
-    d._play_fail_last_reason = "some_err"
-    d._play_fail_first_ts = time.time() - 10
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures.count = 2
+    d.failures.last_reason = "some_err"
+    d.failures.first_failed_at = time.time() - 10
+    d.failures = FailureTracker()
 
     stopping = asyncio.Event()
     stopped = asyncio.Event()
@@ -668,7 +661,7 @@ async def test_runtime_legacy_count_always_match():
         s = d.get_runtime_state()
         assert s.failure is not None
         assert s.failure.count == i, f"iter {i}: runtime count mismatch"
-        assert d._play_failed_cnt == i, f"iter {i}: legacy count mismatch"
+        assert d.failures.count == i, f"iter {i}: legacy count mismatch"
 
 
 # ── AST guards (only these use direct AST analysis) ────────────────────

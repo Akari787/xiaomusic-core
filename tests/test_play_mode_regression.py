@@ -40,6 +40,7 @@ from xiaomusic.const import (
     PLAY_TYPE_SIN,
 )
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import PlaybackPhase, PlaybackRuntimeState
 
 # ── helpers ──────────────────────────────────────────────────────────────
@@ -335,12 +336,10 @@ def _prepare_failure_device(play_type: int, *, sid: int, count: int = 0):
     d._runtime_state = PlaybackRuntimeState(phase=PlaybackPhase.DISPATCHING)
     d._command_arbiter = None
     d.is_playing = True
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._play_session_id = sid
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._play_failed_cnt = count
+    d.failures = FailureTracker()
+    d.failures.count = count
     gate = asyncio.Event()
 
     async def _wait_backoff(_delay):

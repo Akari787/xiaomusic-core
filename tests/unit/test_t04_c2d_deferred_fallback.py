@@ -44,6 +44,7 @@ from xiaomusic.core.transport.transport import Transport
 from xiaomusic.core.transport.transport_policy import TransportPolicy
 from xiaomusic.core.transport.transport_router import TransportRouter
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
     PlaybackPhase,
@@ -145,11 +146,7 @@ def _make_device() -> XiaoMusicDevice:
     d.is_playing = False
     d._start_time = 0
     d._duration = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._next_timer = None
     d._autonext_guard_task = None

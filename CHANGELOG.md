@@ -19,6 +19,7 @@
   - **升级注意**：删除环境变量 `XIAOMUSIC_AUTO_NEXT_CONFIRM_DELAY_MS` / `_RETRIES` / `_INTERVAL_MS` 和 `XIAOMUSIC_AUTO_NEXT_PREPLAY_STOP`（自动切歌固定不先停止）。v1 API 的 `options.confirm_start*` 仍可传，但不再起作用。
 - **删除暂停/恢复**（ADR-0007 第 6 步）：`POST /api/v1/control/pause`、`/api/v1/control/resume`（v1 白名单 24 → 22）、播放状态 `paused`，以及 WebUI 调试页的暂停/恢复按钮。项目不提供暂停功能，OH2P 实测也无法原地恢复。
 - 内部：防过期判断只保留命令代际与播放会话号两个计数器（ADR-0008），删除队列会话号和尝试编号；行为不变。
+- 内部：音箱窗口状态与“拉流意味着什么”的判断抽成纯模型（`DispatchedQueue`、`decide_fetch`），连续失败状态收拢为 `FailureTracker`（ADR-0008 第 4 步）；行为不变。
 - 歌单不再按歌名重新排序：手动切歌、自动切歌与 WebUI 点播一样使用歌单原本的顺序（Jellyfin 歌单顺序、本地库顺序）。
 
 - 切歌更及时，减少"当前歌曲从头播几秒再切"：音箱会循环只有一首的播放队列，服务端切歌的每一秒都会让刚播完的歌从头重放。实测切换耗时 3.4–6.4 s（云端慢时停止命令可达 31 s），而计时器只提前 2 s。

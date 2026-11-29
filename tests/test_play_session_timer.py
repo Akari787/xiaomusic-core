@@ -22,6 +22,7 @@ if "opencc" not in sys.modules:
     sys.modules["opencc"] = types.SimpleNamespace(OpenCC=_OpenCC)
 
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 
 
 def _build_device_for_timer_tests():
@@ -65,16 +66,13 @@ def _build_device_for_timer_tests():
         {"item_id": "item-other", "entity_id": "", "display_name": "other-song", "legacy_name": "other-song"},
     ]
     d._current_index = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
+    d.failures = FailureTracker()
     d._runtime_state = PlaybackRuntimeState()
     d._bg_confirm_false_count = 0
     d._timer_expiry_false_count = 0
     d._timer_expiry_playing_grace_count = 0
     d._timer_expiry_unknown_grace_count = 0
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._inflight_fast_stop_tasks = set()
     d._playback_confirm_task = None
     d._command_arbiter = None

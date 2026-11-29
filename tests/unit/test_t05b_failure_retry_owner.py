@@ -16,6 +16,7 @@ import pytest
 
 from xiaomusic.const import PLAY_TYPE_ALL, PLAY_TYPE_SIN
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
     PlaybackPhase,
@@ -38,11 +39,7 @@ def _make_t05b_device(*, did: str = "t05b", play_type: int = PLAY_TYPE_ALL) -> X
     d.is_playing = True
     d._start_time = 0
     d._duration = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._next_timer = None
     d._autonext_guard_task = None
@@ -318,8 +315,8 @@ async def test_C_count3_retry_next():
     _stage_dispatching(d)
     _install_physical_stubs(d)
     _install_cloud_fast(d, result=False)
-    d._play_failed_cnt = 2
-    d._play_fail_first_ts = time.time() - 5
+    d.failures.count = 2
+    d.failures.first_failed_at = time.time() - 5
     gate = _install_backoff_gate(d)
     _submits = _track_submits(d)
     token = d._capture_lifecycle_token()
@@ -564,16 +561,16 @@ async def test_I_confirmed_playing_cancels_pending_clears_failure():
     assert d.get_runtime_state().failure is not None
     assert d.get_runtime_state().failure.count == 1
 
-    d._play_failed_cnt = 2
-    d._play_fail_first_ts = time.time() - 10
-    d._play_fail_last_reason = "prev"
-    d._degraded = False
+    d.failures.count = 2
+    d.failures.first_failed_at = time.time() - 10
+    d.failures.last_reason = "prev"
+    d.failures.degraded = False
 
     # ── create pending retry from FAILED phase ──
     old_token = d._capture_lifecycle_token()
     await d._handle_play_failure(name="i", sid=1, reason="r", token=old_token)
     assert d.get_failure_retry_status()["active"] is True  # pending retry
-    assert d._play_failed_cnt == 3
+    assert d.failures.count == 3
 
     # ── real new-play chain: FAILED → RESOLVING (begin_play_request preserves failure) ──
     d._begin_runtime_play_request(
@@ -614,11 +611,11 @@ async def test_I_confirmed_playing_cancels_pending_clears_failure():
     # ── assert complete recovery boundary ──
     assert d.get_runtime_state().phase == PlaybackPhase.PLAYING
     assert d.get_runtime_state().failure is None
-    assert d._play_failed_cnt == 0
-    assert d._play_fail_first_ts == 0.0
-    assert d._play_fail_last_reason == ""
-    assert d._degraded is False
-    assert d._degraded_notified is False
+    assert d.failures.count == 0
+    assert d.failures.first_failed_at == 0.0
+    assert d.failures.last_reason == ""
+    assert d.failures.degraded is False
+    assert d.failures.degraded_notified is False
     st = d.get_failure_retry_status()
     assert st["status"] == "cancelled"
     assert st["active"] is False
@@ -641,13 +638,13 @@ async def test_J_degraded_no_retry():
     _submits = _track_submits(d)
     token = d._capture_lifecycle_token()
 
-    d._play_failed_cnt = 4
-    d._play_fail_first_ts = time.time() - 5
+    d.failures.count = 4
+    d.failures.first_failed_at = time.time() - 5
 
     # 5th failure → degraded
     await d._handle_play_failure(name="j", sid=1, reason="r", token=token)
 
-    assert d._degraded is True
+    assert d.failures.degraded is True
     assert d._failure_retry_task is None
     assert d.get_failure_retry_status()["action"] == "degraded"
     assert d.get_failure_retry_status()["active"] is False

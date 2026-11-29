@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from xiaomusic.api.routers import v1
 from xiaomusic.api.routers import v1_shared as _vs
+from xiaomusic.playback.completion_policy import FailureTracker
 
 
 def _v1_client() -> TestClient:
@@ -248,8 +249,7 @@ def test_player_state_route_normalizes_jellyfin_track_source(monkeypatch):
         _play_list = ["Song A", "Song B", "Song C", "Jellyfin Song"]
         _last_cmd = "play"
         _next_timer = None
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             return "Jellyfin Song"

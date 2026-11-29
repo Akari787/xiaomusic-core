@@ -67,7 +67,9 @@
 4. **mixin 改为对象组合**（ADR-0007 第 6 步剩余部分）：DevicePlayer 持有 SpeakerQueue、PlaybackFollower 等对象，各自只通过 `version` 判断过期。
    - **做法调整（2026-11-29）**：动手前量过耦合度。follower 几乎每一行都在读写设备状态（歌单、运行态、计时器、停止、提交命令），lifecycle 与 commands 被单元测试引用约 1100 处。机械地把 mixin 换成持有设备引用的对象，只是把 `self._x` 换成 `self._device._x`，耦合并没有减少，却要改写几百处测试。因此改为沿用项目已有的“纯模型 + 执行层”模式（`runtime_state`、`completion_policy`、`plan_window`）：能分离的**状态**和**决策**抽成纯对象和纯函数，mixin 只负责执行。
    - ✅ 第一块（2026-11-29）：`speaker_queue.DispatchedQueue` 取代音箱窗口的 dict（含 `superseded`、`stale`、计时器模式和 `apply_play_type`）；`speaker_queue.decide_fetch` 是纯函数，判断一次拉流意味着什么（忽略 / 重新开始 / 跟随 / 续接 / 停止），follower 只执行判断结果。行为不变，新增 10 条纯函数测试。
-   - 后续按同样方式逐块抽取（候选：失败处理的执行部分、外部点播的上下文登记）；lifecycle / commands 作为设备的状态机核心保留在设备上。
+   - ✅ 第二块（2026-11-29）：`completion_policy.FailureTracker` 收拢连续失败的状态（次数、首次失败时间、原因、降级与已提示标志），`decide` / `commit` 分开（运行态拒绝记录失败时不计数）。设备公开为 `failures`，外观层不再读设备的私有字段。行为不变。
+   - 不再单独抽取：外部点播的上下文登记（同一上下文重复提交 = 同一命令）。它只在 coordinator 用备用地址重发时才会用到，而设备受理 PLAY 总是返回已受理，这条路实际走不到；设备层和 coordinator 层还各有一套备用地址回退。两者随 API v2 的单一播放入口一起删除，而不是先包装成对象。
+   - lifecycle / commands 作为设备的状态机核心保留在设备上。第 4 步到此结束。
 
 ## 修订（2026-11-23，实施第 2 步时）
 

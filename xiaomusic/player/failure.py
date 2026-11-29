@@ -15,7 +15,6 @@ from xiaomusic.const import (
 )
 from xiaomusic.playback.completion_policy import (
     FailureAction,
-    decide_failure_action,
 )
 from xiaomusic.playback.runtime_state import (
     LifecycleToken,
@@ -139,11 +138,7 @@ class FailurePolicyMixin:
         self._cancel_failure_retry_task()
         self._failure_retry_meta = {}
         self._failure_retry_last_status = "idle"
-        self._degraded = False
-        self._degraded_notified = False
-        self._play_failed_cnt = 0
-        self._play_fail_first_ts = 0.0
-        self._play_fail_last_reason = ""
+        self.failures.clear()
 
     async def _handle_play_failure(
         self,
@@ -164,16 +159,12 @@ class FailurePolicyMixin:
             return
 
         now = time.time()
-        if self._play_fail_first_ts <= 0:
-            self._play_fail_first_ts = now
-        new_count = self._play_failed_cnt + 1
-        total_elapsed = now - self._play_fail_first_ts
-        decision = decide_failure_action(
-            new_count,
-            total_elapsed,
-            getattr(getattr(self, "device", None), "play_type", None) == PLAY_TYPE_SIN,
+        decision = self.failures.decide(
+            now=now,
+            single_play=getattr(getattr(self, "device", None), "play_type", None) == PLAY_TYPE_SIN,
             reason=reason,
         )
+        new_count = decision.failure_count
         try:
             self._report_runtime_failure(
                 reason=reason,
@@ -182,8 +173,7 @@ class FailurePolicyMixin:
             )
         except TransitionError:
             return
-        self._play_failed_cnt = new_count
-        self._play_fail_last_reason = reason
+        self.failures.commit(decision)
         self._failure_retry_meta = {
             "action": decision.action.value, "count": new_count,
             "reason": reason, "sid": sid, "token": token,
@@ -193,10 +183,9 @@ class FailurePolicyMixin:
             logger.info("播放 %s 失败. reason=%s cnt=%d action=%s", name, reason, new_count, decision.action.value)
 
         if decision.action == FailureAction.DEGRADED:
-            self._degraded = True
             await self._await_cancelled_failure_retry()
-            if not self._degraded_notified:
-                self._degraded_notified = True
+            if not self.failures.degraded_notified:
+                self.failures.degraded_notified = True
                 self.log.warning("播放失败过多，已停止自动切歌")
                 if sid != self._play_session_id or self._is_lifecycle_token_stale(token):
                     return
@@ -223,7 +212,7 @@ class FailurePolicyMixin:
                 PlaybackPhase.IDLE,
                 PlaybackPhase.STOPPING,
                 PlaybackPhase.STOPPED,
-            } or self._degraded:
+            } or self.failures.degraded:
                 return
             if reason in self._FAILURE_REASONS_WITHOUT_DISPATCH:
                 # The new track was never sent, so "speaker is playing" can

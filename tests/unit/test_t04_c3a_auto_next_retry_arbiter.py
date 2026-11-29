@@ -20,6 +20,7 @@ import pytest
 from xiaomusic.const import PLAY_TYPE_ALL
 from xiaomusic.device_player import XiaoMusicDevice
 from xiaomusic.playback.command_arbiter import IntentKind
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.runtime_state import (
     PlaybackPhase,
     PlaybackRuntimeState,
@@ -88,11 +89,7 @@ def _make_device() -> XiaoMusicDevice:
     d.is_playing = False
     d._start_time = 0
     d._duration = 0
-    d._play_failed_cnt = 0
-    d._play_fail_first_ts = 0.0
-    d._play_fail_last_reason = ""
-    d._degraded = False
-    d._degraded_notified = False
+    d.failures = FailureTracker()
     d._last_volume = 0
     d._next_timer = None
     d._autonext_guard_task = None

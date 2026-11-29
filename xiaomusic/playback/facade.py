@@ -1510,14 +1510,8 @@ class PlaybackFacade:
                 return "playing"
             return "idle"
 
-        try:
-            play_fail_cnt = getattr(device_player, "_play_failed_cnt", 0)
-            degraded = getattr(device_player, "_degraded", False)
-        except (ValueError, AttributeError):
-            play_fail_cnt = 0
-            degraded = False
-
-        if degraded or play_fail_cnt >= 3:
+        failures = getattr(device_player, "failures", None)
+        if failures is not None and failures.in_error:
             return "error"
 
         # Legacy fallback is deliberately derived from read-only observations.

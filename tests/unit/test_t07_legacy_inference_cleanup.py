@@ -8,6 +8,7 @@ import textwrap
 from pathlib import Path
 
 from xiaomusic.device_player import XiaoMusicDevice
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.facade import PlaybackFacade
 from xiaomusic.playback.runtime_state import PlaybackPhase, PlaybackRuntimeState
 
@@ -96,8 +97,7 @@ def test_legacy_stale_timer_projection_is_read_only():
     timer = Timer()
 
     class Device:
-        _degraded = False
-        _play_failed_cnt = 0
+        failures = FailureTracker()
         _next_timer = timer
         _current_index = -1
         is_playing = False

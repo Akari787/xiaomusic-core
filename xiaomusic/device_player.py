@@ -39,6 +39,7 @@ from xiaomusic.player.library_tasks import LibraryTasksMixin
 from xiaomusic.player.lifecycle import PlaybackLifecycleMixin
 from xiaomusic.player.playlist import PlaylistMixin
 from xiaomusic.player.queue_dispatch import QueueDispatchMixin
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.speaker_client import SpeakerClient
 from xiaomusic.speaker_queue import TIMER_GRACE, TIMER_NONE, DispatchedQueue
 from xiaomusic.utils.text_utils import list2str
@@ -95,16 +96,14 @@ class XiaoMusicDevice(
         # 播放进度
         self._start_time = 0
         self._duration = 0
-        self._play_failed_cnt = 0
-        self._play_fail_first_ts = 0.0
-        self._play_fail_last_reason = ""
+        # Consecutive play failures since the last good start (public: the
+        # facade reports "error" from it).
+        self.failures = FailureTracker()
         self._playback_tasks = PlaybackTaskRegistry()
         self._failure_retry_meta: dict = {}
         self._failure_retry_last_status = "idle"
         self._failure_retry_last_error = ""
         self._failure_retry_done_event: asyncio.Event | None = None
-        self._degraded = False
-        self._degraded_notified = False
         self._last_volume = 0
 
         # Async media-session invalidation id only. Queue, command, and attempt

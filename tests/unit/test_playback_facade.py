@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from xiaomusic.core.models.media import DeliveryPlan, PlayOptions, PreparedStream
+from xiaomusic.playback.completion_policy import FailureTracker
 from xiaomusic.playback.facade import PlaybackFacade, build_track_id
 
 
@@ -411,8 +412,7 @@ async def test_build_player_state_snapshot_keeps_jellyfin_source_for_auto_stream
         _play_list = []
         _last_cmd = "external_play"
         _next_timer = None
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             return ""
@@ -551,8 +551,7 @@ async def test_build_player_state_snapshot_track_id_uses_stable_identity_not_ran
         _play_list = ["Song A", "Song B", "Song C"]
         _last_cmd = "play"
         _next_timer = None
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             return "Song B"
@@ -615,8 +614,7 @@ async def test_build_player_state_snapshot_prefers_membership_item_id_and_entity
         _play_list = ["Song B"]
         _last_cmd = "play"
         _next_timer = None
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             return "Song B"
@@ -680,8 +678,7 @@ async def test_build_player_state_snapshot_prefers_runtime_playlist_item_referen
         _play_list = ["same-song", "same-song"]
         _last_cmd = "play"
         _next_timer = None
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             return "same-song"
@@ -908,8 +905,7 @@ async def test_snapshot_calls_get_cur_music_once():
         _play_list_items = []
         cur_playlist = ""
         cur_music = "test-track"
-        _play_failed_cnt = 0
-        _degraded = False
+        failures = FailureTracker()
 
         def get_cur_music(self):
             nonlocal cur_music_calls
@@ -975,8 +971,7 @@ async def test_snapshot_does_not_mutate_device_state():
     ]
     dev.cur_playlist = "BGM"
     dev.cur_music = "a"
-    dev._play_failed_cnt = 0
-    dev._degraded = False
+    dev.failures = FailureTracker()
 
     dev.get_cur_music = lambda: dev.cur_music
     dev._get_playlist_names = lambda: [it["display_name"] for it in dev._play_list_items]
@@ -1016,8 +1011,8 @@ async def test_snapshot_does_not_mutate_device_state():
         "is_playing": dev.is_playing,
         "_last_cmd": dev._last_cmd,
         "_current_index": dev._current_index,
-        "_play_failed_cnt": dev._play_failed_cnt,
-        "_degraded": dev._degraded,
+        "_play_failed_cnt": dev.failures.count,
+        "_degraded": dev.failures.degraded,
         "_next_timer_is": dev._next_timer,
         "_next_timer_cancelled": dev._next_timer.cancelled() if dev._next_timer else None,
         "_next_timer_done": dev._next_timer.done() if dev._next_timer else None,
@@ -1036,8 +1031,8 @@ async def test_snapshot_does_not_mutate_device_state():
         "is_playing": dev.is_playing,
         "_last_cmd": dev._last_cmd,
         "_current_index": dev._current_index,
-        "_play_failed_cnt": dev._play_failed_cnt,
-        "_degraded": dev._degraded,
+        "_play_failed_cnt": dev.failures.count,
+        "_degraded": dev.failures.degraded,
         "_next_timer_is": dev._next_timer,
         "_next_timer_cancelled": dev._next_timer.cancelled() if dev._next_timer else None,
         "_next_timer_done": dev._next_timer.done() if dev._next_timer else None,
