@@ -395,7 +395,7 @@ async def events(request: Request, device_id: str):
                 player_task = asyncio.create_task(subscriber.queue.get())
                 config_task = asyncio.create_task(config_queue.get())
                 try:
-                    done, _ = await asyncio.wait(
+                    await asyncio.wait(
                         {player_task, config_task},
                         timeout=15,
                         return_when=asyncio.FIRST_COMPLETED,
@@ -407,16 +407,20 @@ async def events(request: Request, device_id: str):
                     await asyncio.gather(
                         player_task, config_task, return_exceptions=True
                     )
-                if not done:
+                # A task can finish between wait() returning and cancel();
+                # use its own state so a dequeued snapshot is never dropped.
+                player_ready = player_task.done() and not player_task.cancelled()
+                config_ready = config_task.done() and not config_task.cancelled()
+                if not (player_ready or config_ready):
                     yield v1.SSE_HEARTBEAT
                     continue
-                if player_task in done:
+                if player_ready:
                     snapshot = player_task.result()
                     if v1._snapshot_is_newer(snapshot, last_snapshot):
                         last_snapshot = snapshot
                         sequence += 1
                         yield _encode_event(snapshot, sequence)
-                if config_task in done:
+                if config_ready:
                     # Config changes do not advance the facade's v1 revision;
                     # v2 still emits the latest play-mode/volume snapshot.
                     fresh = await _get_facade().build_player_state_snapshot(device_id)
