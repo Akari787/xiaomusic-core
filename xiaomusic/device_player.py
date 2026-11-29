@@ -40,6 +40,7 @@ from xiaomusic.player.lifecycle import PlaybackLifecycleMixin
 from xiaomusic.player.playlist import PlaylistMixin
 from xiaomusic.player.queue_dispatch import QueueDispatchMixin
 from xiaomusic.speaker_client import SpeakerClient
+from xiaomusic.speaker_queue import TIMER_GRACE, TIMER_NONE, DispatchedQueue
 from xiaomusic.utils.text_utils import list2str
 
 
@@ -133,7 +134,7 @@ class XiaoMusicDevice(
 
         # Queue dispatch (ADR-0007 step 3): the window last sent to the speaker
         # (None = single-track dispatch) and the loop type last set per device.
-        self._queue_dispatch: dict | None = None
+        self._queue_dispatch: DispatchedQueue | None = None
         self._loop_type_sent: dict[str, int] = {}
 
         self._last_cmd = None
@@ -891,11 +892,11 @@ class XiaoMusicDevice(
         sid = self._play_session_id
 
         queue = self._active_queue()
-        if queue is not None and queue["timer"] == "none":
+        if queue is not None and queue.timer == TIMER_NONE:
             await self.cancel_next_timer()
             self.log.info("timer_skipped_speaker_loops(session_id=%s, did=%s)", sid, self.did)
             return
-        if queue is not None and queue["timer"] == "grace":
+        if queue is not None and queue.timer == TIMER_GRACE:
             sec = sec + TRACK_END_LEAD_SEC + QUEUE_FOLLOW_GRACE_SEC
 
         await self.cancel_next_timer()

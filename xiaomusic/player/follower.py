@@ -10,10 +10,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     pass
-from xiaomusic.const import (
-    PLAY_TYPE_ONE,
-    PLAY_TYPE_SIN,
-)
 from xiaomusic.events import DEVICE_CONFIG_CHANGED
 from xiaomusic.playback.runtime_state import (
     PlaybackPhase,
@@ -28,7 +24,13 @@ from xiaomusic.player.constants import (
     TRACK_END_LEAD_SEC,
 )
 from xiaomusic.speaker_queue import (
-    loop_type_for,
+    FETCH_ADVANCE,
+    FETCH_FOLLOW,
+    FETCH_RESTART,
+    FETCH_STOP,
+    TIMER_NONE,
+    DispatchedQueue,
+    decide_fetch,
 )
 from xiaomusic.stream_gateway import SOURCE_SILENCE
 
@@ -97,7 +99,7 @@ class PlaybackFollowerMixin:
         ):
             expected["fetched"] = True
         queue = self._active_queue()
-        if queue is not None and queue.get("superseded"):
+        if queue is not None and queue.superseded:
             self.log.info(
                 "queue_fetch_ignored_superseded did=%s queue=%s index=%s source=%s",
                 ref.did,
@@ -106,7 +108,7 @@ class PlaybackFollowerMixin:
                 ref.source,
             )
             return
-        if queue is None or str(ref.queue) != str(queue["sid"]):
+        if queue is None or str(ref.queue) != str(queue.sid):
             self.log.info(
                 "queue_fetch_ignored did=%s queue=%s index=%s cur_sid=%s",
                 ref.did,
@@ -117,85 +119,59 @@ class PlaybackFollowerMixin:
             return
         self._ensure_playback_tasks().start(
             TaskKind.QUEUE_FOLLOW,
-            self._task_generation(sid=queue["sid"]),
+            self._task_generation(sid=queue.sid),
             self._handle_queue_fetch(ref, queue),
-            metadata={"sid": queue["sid"], "index": ref.index, "source": ref.source},
+            metadata={"sid": queue.sid, "index": ref.index, "source": ref.source},
         )
 
-    async def _handle_queue_fetch(self, ref, queue: dict) -> None:
+    async def _handle_queue_fetch(self, ref, queue: DispatchedQueue) -> None:
+        """Act on a fetch of the current window (see ``decide_fetch``)."""
         from xiaomusic.playback.command_arbiter import IntentKind
 
-        sid = queue["sid"]
-        if self._active_queue() is not queue or queue.get("superseded"):
+        sid = queue.sid
+        if self._active_queue() is not queue or queue.superseded:
             return
-        names = self._get_playlist_names()
+        decision = decide_fetch(
+            queue,
+            index=int(ref.index),
+            silence=ref.source == SOURCE_SILENCE,
+            playlist=self._get_playlist_names(),
+            current=self.get_cur_music(),
+            play_type=self.device.play_type,
+            wanted_next=self.get_next_music,
+            find_index=lambda name: self._find_playlist_index(display_name=name),
+        )
+        action = decision.action
 
-        if ref.source == SOURCE_SILENCE:
-            # The window has played out; the speaker is on the sentinel.
-            target = ""
-            if not queue["stale"] and 0 <= ref.index < len(names):
-                target = names[ref.index]
-            elif self.device.play_type == PLAY_TYPE_SIN:
-                await self.stop(arg1="notts")
-                return
-            self.log.info(
-                "queue_window_exhausted did=%s queue=%s next=%s target=%s",
-                self.did,
-                sid,
-                ref.index,
-                target or "<next>",
-            )
-            self._submit_auto_retry(
-                IntentKind.AUTO_NEXT,
-                source_token=self._capture_lifecycle_token(),
-                sid=sid,
-                payload={"target_name": target},
-                reason="queue_window_exhausted",
-            )
-            return
-
-        name = queue["names"].get(ref.index)
-        if name is None:
-            return
-        if name == self.get_cur_music():
-            # The dispatched start item, or the speaker starting the current
-            # track again (single loop re-fetches on every repeat).
+        if action == FETCH_RESTART:
             if self.get_runtime_state().phase == PlaybackPhase.PLAYING:
                 self._start_time = time.time()
                 # Position is not part of the runtime key: push it so the
                 # WebUI progress bar restarts now, not at its next poll.
                 self._publish_state_changed()
             return
-        if not queue["stale"] and 0 <= ref.index < len(names) and names[ref.index] == name:
-            await self._follow_queue_track(ref.index, name, sid)
+        if action == FETCH_FOLLOW:
+            await self._follow_queue_track(decision.index, decision.name, sid)
             return
-
-        # Play mode or list changed after the window was sent: the speaker's
-        # next item may not be what the current mode wants next.
-        if self.device.play_type == PLAY_TYPE_SIN:
-            self.log.info("queue_follow_stale_stop did=%s name=%s", self.did, name)
+        if action == FETCH_STOP:
+            self.log.info(
+                "queue_fetch_stop did=%s queue=%s index=%s name=%s reason=%s",
+                self.did, sid, ref.index, decision.name, decision.reason,
+            )
             await self.stop(arg1="notts")
             return
-        wanted = self.get_next_music()
-        if wanted == name:
-            index = self._find_playlist_index(display_name=name)
-            if index >= 0:
-                await self._follow_queue_track(index, name, sid)
-                return
-        self.log.info(
-            "queue_follow_stale_resync did=%s fetched=%s wanted=%s", self.did, name, wanted
-        )
-        if not wanted:
-            # Sequential play has reached the end of the list.
-            await self.stop(arg1="notts")
-            return
-        self._submit_auto_retry(
-            IntentKind.AUTO_NEXT,
-            source_token=self._capture_lifecycle_token(),
-            sid=sid,
-            payload={"target_name": wanted},
-            reason="queue_stale_resync",
-        )
+        if action == FETCH_ADVANCE:
+            self.log.info(
+                "queue_fetch_advance did=%s queue=%s index=%s fetched=%s target=%s reason=%s",
+                self.did, sid, ref.index, decision.name, decision.target or "<next>", decision.reason,
+            )
+            self._submit_auto_retry(
+                IntentKind.AUTO_NEXT,
+                source_token=self._capture_lifecycle_token(),
+                sid=sid,
+                payload={"target_name": decision.target},
+                reason=decision.reason,
+            )
 
     async def _follow_queue_track(self, index: int, name: str, sid: int) -> None:
         """The speaker moved on by itself: make ``name`` the current track.
@@ -263,26 +239,19 @@ class PlaybackFollowerMixin:
         queue = self._active_queue()
         if queue is None:
             return
-        queue["stale"] = True
-        loop_type = loop_type_for(play_type)
+        loop_type = queue.apply_play_type(play_type)
         for device_id in self.xiaomusic.device_manager.get_group_device_id_list(
             self.group_name
         ):
             await self._ensure_loop_type(device_id, loop_type)
-        if play_type == PLAY_TYPE_ONE:
-            queue["timer"] = "none"  # the speaker now repeats this track
-        elif queue["has_successor"] or play_type == PLAY_TYPE_SIN:
-            queue["timer"] = "grace"  # it moves on or stops by itself
-        else:
-            queue["timer"] = "lead"  # one-item list: the server must switch
         self.log.info(
             "queue_play_type_changed did=%s play_type=%s loop_type=%d timer=%s",
             self.did,
             play_type,
             loop_type,
-            queue["timer"],
+            queue.timer,
         )
-        if queue["timer"] == "none":
+        if queue.timer == TIMER_NONE:
             await self.cancel_next_timer()
             return
         duration = float(getattr(self, "_duration", 0) or 0)

@@ -65,6 +65,9 @@
 2. ✅ **切歌代际 → 命令代际**（2026-11-23，按修订改为 `c`）：删除 `_manual_nav_generation` / `_manual_nav_target`。
 3. ✅ **删除 `q`、`a`**（2026-11-29，按修订实施）：`LifecycleToken` = `(command_generation, play_session_id)`，`TaskGeneration` = `(command_generation, session_id)`，屏障检查只看 `sid`；`_playmusic` 与外部点播改为前进 `sid` 后再采集 token；外部点播同一上下文重入时前进一次 `sid`（替代 attempt+1，生产中每个请求都是新上下文，不会触发）。删除 30 条只测 `q` / `a` 的单元测试，改写 106 条（测试改写由慎平完成）。原文：**`sid`、`q` 合并为 `version`，删除 `a`、`c`、`LifecycleToken`、屏障检查**。这一步会删掉大量绑定 `(q, c, a)` 的单元测试，事先用行为测试覆盖它们保护的场景（停止期间的各种命令、执行中的取消、过期的后台任务）。
 4. **mixin 改为对象组合**（ADR-0007 第 6 步剩余部分）：DevicePlayer 持有 SpeakerQueue、PlaybackFollower 等对象，各自只通过 `version` 判断过期。
+   - **做法调整（2026-11-29）**：动手前量过耦合度。follower 几乎每一行都在读写设备状态（歌单、运行态、计时器、停止、提交命令），lifecycle 与 commands 被单元测试引用约 1100 处。机械地把 mixin 换成持有设备引用的对象，只是把 `self._x` 换成 `self._device._x`，耦合并没有减少，却要改写几百处测试。因此改为沿用项目已有的“纯模型 + 执行层”模式（`runtime_state`、`completion_policy`、`plan_window`）：能分离的**状态**和**决策**抽成纯对象和纯函数，mixin 只负责执行。
+   - ✅ 第一块（2026-11-29）：`speaker_queue.DispatchedQueue` 取代音箱窗口的 dict（含 `superseded`、`stale`、计时器模式和 `apply_play_type`）；`speaker_queue.decide_fetch` 是纯函数，判断一次拉流意味着什么（忽略 / 重新开始 / 跟随 / 续接 / 停止），follower 只执行判断结果。行为不变，新增 10 条纯函数测试。
+   - 后续按同样方式逐块抽取（候选：失败处理的执行部分、外部点播的上下文登记）；lifecycle / commands 作为设备的状态机核心保留在设备上。
 
 ## 修订（2026-11-23，实施第 2 步时）
 

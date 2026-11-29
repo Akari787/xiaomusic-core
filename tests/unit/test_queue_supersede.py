@@ -17,11 +17,11 @@ async def test_manual_next_supersedes_the_current_window(monkeypatch, tmp_path):
         await rig.play_playlist("L", "a")
         await rig.settle(5)
         window = rig.player._queue_dispatch
-        assert window and not window.get("superseded")
+        assert window is not None and not window.superseded
 
         await rig.player.play_next()
 
-        assert window.get("superseded") is True
+        assert window.superseded is True
     finally:
         await rig.close()
 
@@ -36,7 +36,7 @@ async def test_stop_supersedes_the_current_window(monkeypatch, tmp_path):
 
         await rig.player.stop(arg1="notts")
 
-        assert window.get("superseded") is True
+        assert window.superseded is True
     finally:
         await rig.close()
 
@@ -56,7 +56,7 @@ async def test_superseded_window_sentinel_does_not_dispatch(monkeypatch, tmp_pat
         queues_before = list(rig.speaker.queues())
         window = rig.player._queue_dispatch
         sentinel = rig.player.xiaomusic.stream_gateway.verify(
-            *_ref_parts(rig, window["sid"], window["sentinel_next"])
+            *_ref_parts(rig, window.sid, window.sentinel_next)
         )
         assert sentinel is not None
 

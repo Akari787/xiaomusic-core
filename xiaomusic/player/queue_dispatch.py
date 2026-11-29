@@ -16,8 +16,7 @@ from xiaomusic.const import (
 )
 from xiaomusic.speaker_queue import (
     DEFAULT_WINDOW_SIZE,
-    LOOP_LIST,
-    LOOP_SINGLE,
+    DispatchedQueue,
     plan_window,
 )
 
@@ -118,16 +117,16 @@ class QueueDispatchMixin:
         sentinel or local advance cannot trigger an automatic dispatch while
         the user's command waits to run (ADR-0008)."""
         queue = getattr(self, "_queue_dispatch", None)
-        if queue and not queue.get("superseded"):
-            queue["superseded"] = True
+        if queue is not None and not queue.superseded:
+            queue.superseded = True
             self.log.info(
-                "queue_superseded did=%s queue=%s reason=%s", self.did, queue.get("sid"), reason
+                "queue_superseded did=%s queue=%s reason=%s", self.did, queue.sid, reason
             )
 
-    def _active_queue(self) -> dict | None:
+    def _active_queue(self) -> DispatchedQueue | None:
         """The dispatched window if it belongs to the current play session."""
         queue = getattr(self, "_queue_dispatch", None)
-        if not queue or queue.get("sid") != self._play_session_id:
+        if queue is None or queue.sid != self._play_session_id:
             return None
         return queue
 
@@ -219,21 +218,13 @@ class QueueDispatchMixin:
         if sentinel_next is not None:
             entries.append(("", gateway.sentinel_url(self.did, queue_id, sentinel_next)))
 
-        # A one-item list under repeat replays from the speaker's buffer
-        # without a new fetch, so a fallback timer would only cut it short.
-        loops_alone = len(entries) == 1 and window.loop_type in (LOOP_SINGLE, LOOP_LIST)
-        self._queue_dispatch = {
-            "sid": sid,
-            "names": snapshot,
-            "sentinel_next": sentinel_next,
-            "loop_type": window.loop_type,
-            "has_successor": len(entries) > 1,
-            "stale": False,
-            # "grace": the speaker moves on by itself, the timer is a late
-            # fallback; "none": it repeats from its buffer (no fetch), no
-            # timer; "lead": the server must switch (after a mode change).
-            "timer": "none" if loops_alone else "grace",
-        }
+        self._queue_dispatch = DispatchedQueue.dispatched(
+            sid=sid,
+            names=snapshot,
+            sentinel_next=sentinel_next,
+            loop_type=window.loop_type,
+            entries=len(entries),
+        )
         self._expect_start_fetch(sid, queue_id, index)
         audio_id = await self._get_audio_id(name)
         payload = self._build_music_queue_payload(entries, str(audio_id), start_index=0)
