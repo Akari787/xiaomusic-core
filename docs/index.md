@@ -8,7 +8,7 @@ hero:
   actions:
     - theme: brand
       text: API
-      link: /api/api_v1_spec
+      link: /api/api_v2_proposal
     - theme: alt
       text: Architecture
       link: /architecture/
@@ -32,7 +32,7 @@ features:
 
 | 入口 | 说明 |
 |---|---|
-| [API v1 规范](api/api_v1_spec) | v1 接口契约、白名单、错误模型 |
+| [API v2 设计](api/api_v2_proposal) | v2 接口清单、播放路由规则、状态格式 |
 | [Architecture 文档地图](architecture/README) | 系统结构、模块边界、约束定义 |
 | [ADR 目录](adr/README) | 架构决策记录 |
 | [Spec 文档地图](spec/README) | 运行时行为规范（状态语义、SSE、auth 恢复等） |
@@ -44,7 +44,7 @@ features:
 | [ARCHITECTURE.md](https://github.com/Akari787/xiaomusic-core/blob/main/ARCHITECTURE.md) | AI 开工协议：开工顺序、九大边界、约束清单 |
 | [Architecture 文档地图](architecture/README) | 架构文档索引 |
 | [Spec 文档地图](spec/README) | 规范文档索引（规范 > 架构） |
-| [API v1 规范](api/api_v1_spec) | v1 接口契约、白名单、错误模型 |
+| [API v2 设计](api/api_v2_proposal) | v2 接口清单、播放路由规则、状态格式 |
 
 ## 专题入口
 

@@ -10,8 +10,8 @@ xiaomusic-core 是基于 [hanxi/xiaomusic](https://github.com/hanxi/xiaomusic) �
 
 **核心能力**
 
-- 统一播放控制：`POST /api/v1/play` 为唯一正式播放入口，所有播放请求经由统一调度链路执行
-- 控制面与状态面分离：命令接口与播放状态观测相互独立，状态通过 `GET /api/v1/player/state` 与 SSE 流获取
+- 统一播放控制：`POST /api/v2/devices/{device_id}/play` `{target, playlist}` 为唯一播放入口，来源由服务端判断，所有播放请求经由统一调度链路执行
+- 控制面与状态面分离：命令接口与播放状态观测相互独立，状态通过 `GET /api/v2/devices/{device_id}/state` 与 SSE（`/events`）获取
 - 认证运行时恢复：扫码登录后 auth.json 持久化，短期会话失效时自动从长期态重建，无需频繁重新扫码
 
 **来源与扩展**
@@ -20,7 +20,7 @@ xiaomusic-core 是基于 [hanxi/xiaomusic](https://github.com/hanxi/xiaomusic) �
 
 **工程化能力**
 
-- API v1：`/api/v1/*` 为唯一正式对外接口层，统一 envelope 与结构化错误模型
+- API v2：`/api/v2/*` 为唯一对外接口层（v1.2.0 起删除 v1），设备放在路径里，统一 `{code, message, data, request_id}` 外壳
 - WebUI：React + TypeScript 前端，默认后端托管构建产物
 - 自托管部署：Docker Hub 镜像分发，配套 hardened compose 与安全默认配置（HTTP_AUTH_HASH、SSRF 防护、日志脱敏）
 
@@ -62,7 +62,7 @@ docker run -d --name xiaomusic-core \
 | [ARCHITECTURE.md](ARCHITECTURE.md) | AI 开工协议入口，含九大边界与约束清单 |
 | [Architecture 文档地图](docs/architecture/README.md) | 架构文档索引 |
 | [Spec 文档地图](docs/spec/README.md) | 规范文档索引（规范 > 架构） |
-| [API v1 规范](docs/api/api_v1_spec.md) | v1 接口契约、白名单、错误模型 |
+| [API v2 设计](docs/api/api_v2_proposal.md) | v2 接口清单、播放路由规则、状态格式 |
 
 ### 关键专题文档（按领域）
 
@@ -83,11 +83,10 @@ docker run -d --name xiaomusic-core \
 
 ## 5. Roadmap
 
-- [x] 统一播放入口已收敛到 `POST /api/v1/play`，旧并行播放入口已移除
-- [x] `/api/v1/*` 已明确为唯一正式对外接口层，接口白名单、错误模型与分级契约已形成文档约束
-- [x] 控制面与状态面已拆分，播放器权威状态通过 `GET /api/v1/player/state` 与 `GET /api/v1/player/stream` 提供
+- [x] API v2（v1.2.0）：设备放在路径里、唯一播放入口 `POST /api/v2/devices/{id}/play`，v1 和旧式接口已删除
+- [x] 控制面与状态面已拆分，播放器状态通过 `GET /api/v2/devices/{id}/state` 与 `/events`（SSE）提供
 - [x] 认证运行时恢复链路已建立，长期态 / 短期态分层、auth.json 持久化与 runtime rebind 已落地
-- [x] WebUI 主流程已围绕 v1 正式控制面持续收敛（链接/在线搜索契约、测试服务器入口与设备实播均已验收，最终原始设备 `status=2`；见 `docs/maintenance/2026-09-23-webui-playback-contract-incident.md`）
+- [x] WebUI 已全部改用 v2；此前围绕 v1 控制面的收敛（链接/在线搜索契约、测试服务器入口与设备实播均已验收，最终原始设备 `status=2`；见 `docs/maintenance/2026-09-23-webui-playback-contract-incident.md`）
 - [ ] 核心能力与来源扩展边界仍需继续收敛，减少实现层相互渗透
 - [ ] 现有来源能力仍需进一步整理为更清晰的插件范式
 - [ ] 播放稳定性与认证恢复可观测性仍需继续加强

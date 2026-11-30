@@ -1,7 +1,7 @@
 # XiaoMusic Runtime API v1 规范
 
 版本：v1.4
-状态：正式契约
+状态：**已废弃**（v1.2.0 起 `/api/v1/*` 全部删除，现行接口见 [API v2 设计](api_v2_proposal.md)；本文仅作历史参考）
 最后更新：2026-11-22
 适用范围：XiaoMusic Runtime HTTP API 与 SSE 状态流（WebUI、Home Assistant 与第三方调用）
 

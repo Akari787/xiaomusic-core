@@ -1,4 +1,16 @@
-## 未发布
+## v1.2.0 (2026-11-30)
+
+### API v2（替换 v1）
+
+> **升级注意**：`/api/v1/*` 和旧式接口（`/getsetting`、`/savesetting`、`/api/auth/*`、`/api/jellyfin/*`、`/api/admin/v1/sources*`、`/ws/playingmusic` 等）全部删除，调用方需改用 `/api/v2`，接口说明见 `docs/api/api_v2_proposal.md`。音箱访问的媒体地址（`/stream/v1/…`、`/music/…`、`/relay/stream/…`、`/proxy/…`）不变。
+
+- 设备放在路径里：`/api/v2/devices/{device_id}/play|stop|next|previous|volume|play-mode|sleep-timer|state|events`；所有 JSON 回答统一为 `{code, message, data, request_id}`。
+- 只有一个播放入口 `POST /devices/{id}/play` `{target, playlist, dry_run}`：曲目 ID（`jellyfin:…` / `local:…`）、`online:<引用>`、链接、本地路径或歌名都由服务端判断来源，不再传 `source_hint` / `options`。返回实际选中的来源和播放方式（`queue` / `single`）。
+- 状态只有一种写法：`state`、`track`、`playlist {name, index, length}`、`position_ms`、`duration_ms`、`volume`、`play_mode`、`up_next`（音箱窗口里接下来的 5 首）、`error`；`/events` 用 SSE 推送同样的结构。单独链接播放时不再显示“全部”歌单。
+- 曲库、搜索、来源插件、系统设置（`PATCH` 只改传入的键）、登录、Jellyfin、诊断都挂到 `/api/v2`；收藏改为按曲目 ID 操作。
+- 搜索先列出曲库里名字包含全部关键词的歌曲（可直接播放），再列在线插件结果；没装在线插件时也能搜到自己曲库里的歌。
+- WebUI 全部改用 v2：歌单点播失败直接报错，不再换一种请求兜底；删除“代理播放”按钮和 v1 调试页；播放模式跟随服务端状态。
+- Node-RED 卧室“播放BGM”“晚安模式”两个子流程已改调 v2。
 
 ### 播放
 

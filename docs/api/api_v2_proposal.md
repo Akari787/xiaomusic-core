@@ -225,7 +225,7 @@ POST /api/v2/devices/{device_id}/play
 - 旧处理函数的几种返回形状（v1 外壳、`success/error`、原样 dict、HTTPException）统一转成 `{code, message, data, request_id}`；下载日志仍是文件。
 - 收藏改为按曲目 ID 操作，不再需要设备（v1 是“当前在播的歌”）；ID 不在曲库里返回 404。曲目 ID 可含 `/`（`local:/app/music/…`）。
 - `GET /search` 结果里可播放的条目带 `id: "online:<引用>"`，直接作为 `play` 的 `target`。
-- `PATCH /system/settings` 只改传入的键，走 v1 整表保存的路径（应用、写盘、重新初始化）；`device_ids` 转为 `mi_did`，`httpauth_password` 为 `******` 时忽略，Jellyfin 凭据字段丢弃，未知键返回 400。WebUI 没有用 `settings/item`，不单独保留。
+- `PATCH /system/settings` 只改传入的键，走 v1 整表保存的路径（应用、写盘、重新初始化）；`device_ids` 转为 `mi_did`，`httpauth_password` 为 `******` 时忽略，Jellyfin 凭据字段丢弃，未知键忽略并在返回的 `ignored` 里列出，全部是未知键时返回 400。WebUI 没有用 `settings/item`，不单独保留。
 - `GET /auth` 合并 WebUI 用的 `/api/auth/status` 与 v1 的公开状态（同名字段以前者为准）。
 - `GET /diagnostics` = 原 `/diagnostics` + `auth_debug`（6 个认证调试状态，含原 `debug/auth_*` 与 `debug/miaccount_login_trace`）；带 `device_id` 时附加对该音箱的探测（原 `control/probe`），不带则不向任何设备发命令。
 
@@ -234,7 +234,9 @@ POST /api/v2/devices/{device_id}/play
 进度（2026-11-29）：
 - ✅ WebUI 切到 v2（`65862cea`）：页面只调 `/api/v2`；v1 调试页（`#/debug/api-v1`）随 v1 一起删除。歌单播放改发 `{target, playlist}`，失败直接报错，不再用第二个请求兜底；“代理播放”按钮随 `prefer_proxy` 删除。
 - ✅ Node-RED 两个子流程改调 v2（Akari 授权，小克 17:4x 部署，只部署改动节点；修改前备份在小克的私有目录）。
-- 下一步：观察几天日志，确认没有 `/api/v1` 和旧式接口的调用（17:39 时 192.168.7.127 仍有一个旧页面在轮询 `/api/v1/player/state`，刷新后即改用 v2），然后删除。
+- ✅ 观察：2026-11-29 晚睡前 BGM（23:18 播放、01:27 停止）全程走 v2；2026-11-30 早上起日志里已无 `/api/v1` 调用。
+- ✅ 删除 v1 和旧式接口（2026-11-30，慎平 `c3bf5213`，合并 `22a48076`）：`/api/v1/*`、`/api/admin/v1/sources*`、`/api/auth/*`、`/api/jellyfin/*`、`/getsetting`、`/savesetting`、`/getversion`、`/updateversion`、`/downloadlog`、`/ws/playingmusic`、歌单/上传/下载/插件管理类旧接口，以及 WebUI 的 v1 调试页。保留：服务端自己生成的 `/api/proxy/plugin-url`（移到 `delivery.py`，鉴权不变）、默认关闭的 `/api/experiment/speaker`、全部媒体地址。随 v1.2.0 发布。
+- ⏸ 外部点播的两层备用地址回退**没有删**：v2 播放仍会经过 `coordinator._dispatch_with_adaptive_delivery` 写入 `_device_external_fallback`，再由 `external_play.py` 读取重试（`test_t04_c2d_deferred_fallback.py` 覆盖），不是此前以为的不可达。以后要精简需先重新设计、证明哪一层重复。
 
 
 WebUI 切到 v2 → 改 Node-RED 两个函数节点（先问 Akari）→ 观察日志 → 删除 v1、旧式接口，以及随之不再需要的外部点播上下文登记和设备层 / coordinator 层两套重复的备用地址回退（ADR-0008 第 4 步）。
