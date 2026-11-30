@@ -173,6 +173,7 @@ def test_search_token_round_trips_through_v2_play_and_facade_after_registry_relo
     monkeypatch.setattr(v2, "_get_xiaomusic", lambda: xm)
     monkeypatch.setattr(v2, "_get_facade", lambda: facade)
     monkeypatch.setattr(v2_queries, "_get_xiaomusic", lambda: xm)
+    monkeypatch.setattr(v2_system, "_get_xiaomusic", lambda: xm)
     client = TestClient(app)
 
     search_response = client.get("/api/v2/search", params={"q": "round-trip"})

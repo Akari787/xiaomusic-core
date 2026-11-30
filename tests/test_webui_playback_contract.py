@@ -102,6 +102,7 @@ def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> N
             return {"success": True, "data": [raw], "total": 1}
 
     monkeypatch.setattr(v2_queries, "_get_xiaomusic", lambda: _XM())
+    monkeypatch.setattr(v2_system, "_get_xiaomusic", lambda: _XM())
     body = _client().get("/api/v2/search", params={"q": "love"}).json()
     serialized = json.dumps(body, ensure_ascii=False)
     item = body["data"]["items"][0]

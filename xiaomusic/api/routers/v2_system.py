@@ -10,6 +10,7 @@ routes are left unchanged until the WebUI and Node-RED have moved to v2.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
@@ -37,6 +38,8 @@ from xiaomusic.api.routers.v1_shared import (
 )
 from xiaomusic.api.routers.v2 import _V2Route
 from xiaomusic.utils.file_utils import clean_temp_dir
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v2", route_class=_V2Route)
 
@@ -248,11 +251,12 @@ async def search(
         query = q.strip()
         if not query:
             return _fail(400, "q is required", rid, "search")
-        items = (
-            _library_hits(_get_xiaomusic(), query, limit)
-            if page == 1 and plugin == "all"
-            else []
-        )
+        items = []
+        if page == 1 and plugin == "all":
+            try:
+                items = _library_hits(_get_xiaomusic(), query, limit)
+            except Exception as exc:  # the online part still answers
+                log.warning("v2 search: library lookup failed: %s", exc)
         out = await v1.api_v1_search_online(
             keyword=query, plugin=plugin, page=page, limit=limit
         )
