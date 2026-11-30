@@ -47,7 +47,7 @@ vi.mock("../src/services/api", () => ({
   }),
   addFavorite: vi.fn(),
   getLibraryPlaylists: vi.fn(),
-  getPlayerStreamUrl: vi.fn((deviceId: string) => `http://127.0.0.1:58090/api/v1/player/stream?device_id=${deviceId}`),
+  getPlayerStreamUrl: vi.fn((deviceId: string) => `http://127.0.0.1:58090/api/v2/devices/${deviceId}/events`),
   next: vi.fn(),
   play: vi.fn(),
   previous: vi.fn(),

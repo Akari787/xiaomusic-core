@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from xiaomusic.api.routers import system, v1
+from xiaomusic.api.routers import v2, v2_queries, v2_system
 from xiaomusic.api.routers.v1_shared import configured_device_snapshot
 from xiaomusic.config import Device
 
@@ -113,14 +113,12 @@ async def test_all_read_routes_do_not_call_refresh_or_probe(monkeypatch):
     auth = _Auth(ready=False)
     xm = _XM(config, auth, {})
     auth.mina_service = type("Mina", (), {"device_list": lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("device_list"))})()
-    monkeypatch.setattr(v1, "_get_xiaomusic", lambda: xm)
-    monkeypatch.setattr(system, "xiaomusic", xm)
-    monkeypatch.setattr(system, "config", config)
+    monkeypatch.setattr(v2, "_get_xiaomusic", lambda: xm)
+    monkeypatch.setattr(v2_queries, "_get_xiaomusic", lambda: xm)
 
-    devices = await v1.api_v1_devices()
-    status = await v1.api_v1_system_status()
-    settings = await v1.api_v1_system_settings()
-    legacy = await system.getsetting(need_device_list=True)
+    devices = await v2.devices()
+    status = await v2_system.system_status()
+    settings = await v2_system.system_settings()
 
     assert devices["code"] == status["code"] == settings["code"] == 0
     row = devices["data"]["devices"][0]
@@ -132,7 +130,7 @@ async def test_all_read_routes_do_not_call_refresh_or_probe(monkeypatch):
     assert row["reachable"] is None
     assert status["data"]["devices_count"] == 1
     assert status["data"]["runtime_devices_count"] == 0
-    assert legacy["device_list"][0]["did"] == "981257654"
+    assert settings["data"]["devices"][0]["did"] == "981257654"
     assert auth.calls == []
 
 

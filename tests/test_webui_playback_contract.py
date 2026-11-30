@@ -4,13 +4,9 @@ import json
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
-from xiaomusic.api.app import _handle_validation_exception
-from xiaomusic.api.models.play_request import PlayRequest
-from xiaomusic.api.routers import v1, v2
+from xiaomusic.api.routers import v2, v2_queries, v2_system
 from xiaomusic.playback.target_router import TargetRoute
 
 _FIXTURE = (
@@ -29,8 +25,7 @@ def _fixtures() -> dict:
 
 def _client() -> TestClient:
     app = FastAPI()
-    app.add_exception_handler(RequestValidationError, _handle_validation_exception)
-    app.include_router(v1.router)
+    app.include_router(v2_system.router)
     return TestClient(app)
 
 
@@ -73,38 +68,6 @@ def test_real_frontend_fixture_payloads_are_accepted_by_real_router(
     assert len(seen) == len(_fixtures())
 
 
-def test_unknown_options_remain_strictly_rejected() -> None:
-    try:
-        PlayRequest.model_validate(
-            {
-                "device_id": "did-1",
-                "query": "https://example.com/a.mp3",
-                "options": {"prefer_codec": "auto"},
-            }
-        )
-    except ValidationError as exc:
-        assert "prefer_codec" in str(exc)
-    else:  # pragma: no cover - regression guard
-        raise AssertionError("unknown play option was accepted")
-
-
-def test_full_fastapi_validation_returns_structured_contract_error(monkeypatch) -> None:
-    monkeypatch.setattr(v1, "_get_facade", lambda: None)
-    response = _client().post(
-        "/api/v1/play",
-        json={
-            "device_id": "did-1",
-            "query": "https://example.com/a.mp3",
-            "source_hint": "auto",
-            "options": {"prefer_codec": "auto"},
-        },
-    )
-    assert response.status_code == 422
-    body = response.json()
-    assert body["data"]["error_code"] == "E_INVALID_REQUEST"
-    assert body["data"]["stage"] == "request"
-    assert body["request_id"]
-
 
 def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> None:
     raw = {
@@ -138,15 +101,13 @@ def test_search_response_never_trusts_or_exposes_plugin_fields(monkeypatch) -> N
         ):
             return {"success": True, "data": [raw], "total": 1}
 
-    monkeypatch.setattr(v1, "_get_xiaomusic", lambda: _XM())
-    body = _client().get("/api/v1/search/online", params={"keyword": "love"}).json()
+    monkeypatch.setattr(v2_queries, "_get_xiaomusic", lambda: _XM())
+    body = _client().get("/api/v2/search", params={"q": "love"}).json()
     serialized = json.dumps(body, ensure_ascii=False)
     item = body["data"]["items"][0]
-    assert item["play_reference"]["source_hint"] == "online_plugin"
-    assert item["play_reference"]["media_id"].startswith("opm_")
+    assert item["id"].startswith("online:opq_")
     assert "media-a" not in serialized
-    assert item["play_reference"]["title"] == "Song A"
-    assert item["play_reference"]["query"].startswith("opq_")
+    assert item["title"] == "Song A"
     assert raw["url"] not in serialized
     for secret in (
         "SECRET_COOKIE",

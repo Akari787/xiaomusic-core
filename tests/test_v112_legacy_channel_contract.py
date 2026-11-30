@@ -1,12 +1,8 @@
-import asyncio
 import logging
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
-from xiaomusic.api.models import PlayListObj
-from xiaomusic.api.routers.playlist import playlistadd
 from xiaomusic.js_adapter import JSAdapter
 from xiaomusic.music_library import (
     LegacyReadOnlyDict,
@@ -49,15 +45,6 @@ def test_save_custom_playlist_legacy_api_is_blocked_but_identity_api_persists():
 
     assert library.play_list_add("收藏") is True
     assert "收藏" in library.get_custom_play_list()
-
-
-def test_legacy_http_playlist_write_returns_403():
-    with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(playlistadd(PlayListObj(name="legacy")))
-
-    exc = exc_info.value
-    assert exc.status_code == 403
-    assert "Use Identity API instead" in str(exc.detail)
 
 
 def test_identity_register_music_rebuilds_readonly_legacy_snapshot():

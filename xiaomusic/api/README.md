@@ -5,10 +5,10 @@
 # 主要内容
 
 - FastAPI 应用入口与挂载逻辑
-- 路由模块（如 `routers/v1.py`、`routers/system.py`、`routers/device.py`）
+- 路由模块（如 `routers/v2.py`、`routers/v2_system.py`、`routers/system.py`）
 - API 请求/响应模型
 - 统一响应 envelope、错误映射、依赖注入
-- 运行时对象获取、基础 URL 推导、WebSocket 辅助能力
+- 运行时对象获取、基础 URL 推导与媒体投递地址
 
 典型文件：
 
@@ -32,7 +32,7 @@
 # 关键入口
 
 - `xiaomusic/api/app.py`：FastAPI 应用装配入口
-- `xiaomusic/api/routers/v1.py`：正式结构化 API 入口
+- `xiaomusic/api/routers/v2.py`、`v2_system.py`：正式结构化 API 入口
 - `xiaomusic/api/dependencies.py`：运行时依赖与权限校验入口
 - `xiaomusic/api/response.py` / `xiaomusic/api/api_error.py`：统一响应与错误语义
 
@@ -40,7 +40,7 @@
 
 - 与 `xiaomusic/playback/`：API 层调用 playback facade 暴露播放控制，不直接承载播放编排细节。
 - 与 `xiaomusic/relay/`：API 可以触发 relay 能力，但不应内嵌 resolver、session、streamer 逻辑。
-- 与 `xiaomusic/core/`：v1 播放接口通过 facade 间接使用 core 模块，不直接操作 coordinator 细节。
+- 与 `xiaomusic/core/`：v2 播放接口通过 facade 间接使用 core 模块，不直接操作 coordinator 细节。
 - 与 `xiaomusic/services/` / `xiaomusic/managers/`：API 可以调用 service/manager，但不应在 router 中重新实现其职责。
 
 # 新增代码规则
@@ -48,4 +48,4 @@
 - 当需求是“新增 HTTP 接口 / 请求模型 / 响应模型 / 错误映射”时，应放在本目录。
 - 当需求是“把现有内部能力通过 HTTP 暴露”时，应在本目录增加薄路由，并把复杂逻辑留在 facade / service / manager / runtime 层。
 - 如果新增代码主要是控制流程、业务规则或设备行为，不应直接放在 `api/`，而应先放到更合适的业务层，再由 API 调用。
-- 新增 v1 能力时，优先遵循现有 `routers/v1.py` 的结构化风格，不新增字符串命令转发式接口。
+- 新增业务 API 时遵循 `routers/v2.py` / `v2_system.py` 的响应规范，不新增字符串命令转发式接口。

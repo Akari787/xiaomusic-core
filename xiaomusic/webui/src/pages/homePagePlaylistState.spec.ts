@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PlayerStateData } from "../services/v1Api";
+import type { PlayerStateData } from "../services/api";
 import {
   buildPendingSelectionForPlayback,
   doesServerStateConfirmPending,

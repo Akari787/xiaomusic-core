@@ -46,33 +46,6 @@ async def test_auth_refresh_api_contract(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_auth_refresh_runtime_api_contract(monkeypatch):
-    class _AuthManager:
-        async def manual_reload_runtime(self, reason="manual_refresh_runtime"):
-            return {
-                "refreshed": True,
-                "runtime_auth_ready": True,
-                "token_saved": False,
-                "token_loaded": True,
-                "token_store_reloaded": True,
-                "runtime_rebound": True,
-                "device_map_refreshed": True,
-                "verify_result": "ok",
-                "last_error": None,
-                "error_code": "",
-                "timestamps": {
-                    "saveTime": 1,
-                    "last_ok_ts": 2,
-                    "last_refresh_ts": 3,
-                },
-            }
-
-    monkeypatch.setattr(system, "xiaomusic", type("_XM", (), {"auth_manager": _AuthManager()})())
-    out = cast(dict[str, Any], await system.auth_refresh_runtime())
-    assert out["runtime_auth_ready"] is True
-
-
-@pytest.mark.asyncio
 async def test_auth_status_exposes_recovery_distinction(monkeypatch, tmp_path):
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(

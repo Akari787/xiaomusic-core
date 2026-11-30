@@ -7,8 +7,8 @@ vi.mock("../src/pages/HomePage", () => ({
   HomePage: () => <div data-testid="home-marker">HOME_PAGE</div>,
 }));
 
-vi.mock("../src/pages/ApiV1DebugPage", () => ({
-  ApiV1DebugPage: () => <div data-testid="debug-marker">DEBUG_PAGE</div>,
+vi.mock("../src/pages/DiagnosticsPage", () => ({
+  DiagnosticsPage: () => <div data-testid="diagnostics-marker">DIAGNOSTICS_PAGE</div>,
 }));
 
 import { App } from "../src/App";
@@ -34,21 +34,20 @@ describe("App routing", () => {
     window.location.hash = "";
   });
 
-  it("renders home by default and shows low-priority debug entry", async () => {
+  it("renders home by default and links diagnostics", async () => {
     await act(async () => {
       root.render(<App />);
     });
     expect(container.querySelector('[data-testid="home-marker"]')).not.toBeNull();
-    const link = container.querySelector('a[href="/webui/#/debug/api-v1"]') as HTMLAnchorElement | null;
-    expect(link).not.toBeNull();
+    expect(container.querySelector('a[href="/webui/#/diagnostics"]')).not.toBeNull();
   });
 
-  it("renders debug page on hash route", async () => {
-    window.location.hash = "#/debug/api-v1";
+  it("renders diagnostics on hash route", async () => {
+    window.location.hash = "#/diagnostics";
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector('[data-testid="debug-marker"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="diagnostics-marker"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="home-marker"]')).toBeNull();
   });
 });

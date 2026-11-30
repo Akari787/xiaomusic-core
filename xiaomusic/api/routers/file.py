@@ -1,22 +1,12 @@
-"""文件操作路由"""
+"""Speaker-facing music, picture and proxy delivery routes."""
 
 import asyncio
 import base64
-import os
-import shutil
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import aiohttp
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    Request,
-    UploadFile,
-)
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -28,36 +18,14 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.background import BackgroundTask
 
 from xiaomusic.api import response as api_response
-from xiaomusic.api.dependencies import (
-    config,
-    log,
-    strict_verification,
-    verification,
-    xiaomusic,
-)
-from xiaomusic.api.models import (
-    DownloadOneMusic,
-    DownloadPlayList,
-)
-from xiaomusic.utils.file_utils import (
-    chmoddir,
-    clean_temp_dir,
-    remove_common_prefix,
-    safe_join_path,
-)
+from xiaomusic.api.dependencies import config, log, strict_verification, xiaomusic
 from xiaomusic.utils.music_utils import (
     convert_file_to_mp3,
     is_m4a,
     is_mp3,
     remove_id3_tags,
 )
-from xiaomusic.utils.network_utils import (
-    check_bili_fav_list,
-    download_one_music,
-    download_playlist,
-)
 
-router = APIRouter()
 media_router = APIRouter()
 proxy_security = HTTPBasic(auto_error=False)
 
@@ -119,225 +87,6 @@ def _process_m3u8_content(m3u8_content: str, base_url: str, is_radio: bool) -> s
         processed_lines.append(proxy_url)
 
     return "\n".join(processed_lines)
-
-
-# Internal API - 仅供 WebUI/内部工具流程使用，不承诺兼容性。
-@router.post("/api/file/cleantempdir")
-async def cleantempdir(Verifcation=Depends(verification)):
-    await clean_temp_dir(xiaomusic.config)
-    log.info("clean_temp_dir ok")
-    return api_response.ok(contract="ret")
-
-
-@router.post("/downloadplaylist")
-async def downloadplaylist(data: DownloadPlayList, Verifcation=Depends(verification)):
-    """下载歌单"""
-    try:
-        bili_fav_list = await check_bili_fav_list(data.url)
-        download_proc_list = []
-        if bili_fav_list:
-            for bvid, title in bili_fav_list.items():
-                bvurl = f"https://www.bilibili.com/video/{bvid}"
-                download_proc_list[title] = await download_one_music(
-                    config, bvurl, os.path.join(data.dirname, title)
-                )
-            for title, download_proc_sigle in download_proc_list.items():
-                exit_code = await download_proc_sigle.wait()
-                log.info(f"Download completed {title} with exit code {exit_code}")
-            dir_path = safe_join_path(config.download_path, data.dirname)
-            log.debug(f"Download dir_path: {dir_path}")
-            # 可能只是部分失败，都需要整理下载目录
-            remove_common_prefix(dir_path)
-            chmoddir(dir_path)
-            return api_response.ok(contract="ret")
-        else:
-            download_proc = await download_playlist(config, data.url, data.dirname)
-
-        async def check_download_proc():
-            # 等待子进程完成
-            exit_code = await download_proc.wait()
-            log.info(f"Download completed with exit code {exit_code}")
-
-            dir_path = safe_join_path(config.download_path, data.dirname)
-            log.debug(f"Download dir_path: {dir_path}")
-            # 可能只是部分失败，都需要整理下载目录
-            remove_common_prefix(dir_path)
-            chmoddir(dir_path)
-
-        asyncio.create_task(check_download_proc())
-        return api_response.ok(contract="ret")
-    except Exception as e:
-        log.exception(f"Execption {e}")
-
-    return api_response.ok(contract="ret", ret="Failed download")
-
-
-@router.post("/downloadonemusic")
-async def downloadonemusic(data: DownloadOneMusic, Verifcation=Depends(verification)):
-    """下载单首歌曲
-
-    Args:
-        data.name: 文件名（可选）
-        data.url: 下载链接（必填）
-        data.dirname: 子目录名（可选，兼容字段），相对于 music 根目录
-        data.playlist_name: 下载成功后要关联的歌单名（可选）
-    """
-    try:
-        pre_all_music_names = set(xiaomusic.music_library.all_music.keys())
-        playlist_name = (data.playlist_name or "").strip()
-
-        download_root = config.download_path
-        if data.dirname:
-            download_root = safe_join_path(config.music_path, data.dirname)
-            os.makedirs(download_root, exist_ok=True)
-
-        download_proc = await download_one_music(
-            config,
-            data.url,
-            data.name,
-            download_root=download_root,
-        )
-
-        async def check_download_proc():
-            # 等待子进程完成
-            exit_code = await download_proc.wait()
-            log.info(f"Download completed with exit code {exit_code}")
-
-            if exit_code != 0:
-                return
-
-            try:
-                chmoddir(download_root)
-            except Exception:
-                pass
-
-            try:
-                xiaomusic.music_library.gen_all_music_list()
-                xiaomusic.update_all_playlist()
-            except Exception as e:
-                log.exception(f"refresh music list failed after download: {e}")
-                return
-
-            if not playlist_name:
-                return
-
-            resolved_music_name = ""
-            if data.name and data.name in xiaomusic.music_library.all_music:
-                resolved_music_name = data.name
-            else:
-                new_music_names = [
-                    name
-                    for name in xiaomusic.music_library.all_music.keys()
-                    if name not in pre_all_music_names
-                ]
-                if len(new_music_names) == 1:
-                    resolved_music_name = new_music_names[0]
-                elif data.name:
-                    for name in new_music_names:
-                        if name.startswith(data.name):
-                            resolved_music_name = name
-                            break
-
-            if not resolved_music_name:
-                log.warning(
-                    f"download succeeded but failed to resolve music name for playlist: {playlist_name}"
-                )
-                return
-
-            added = xiaomusic.music_library.play_list_add_music(
-                playlist_name, [resolved_music_name]
-            )
-            if added:
-                xiaomusic.update_all_playlist()
-                log.info(
-                    f"downloadonemusic auto add success: {resolved_music_name} -> {playlist_name}"
-                )
-            else:
-                log.warning(
-                    f"downloadonemusic auto add failed: {resolved_music_name} -> {playlist_name}"
-                )
-
-        asyncio.create_task(check_download_proc())
-        return api_response.ok(contract="ret")
-    except Exception as e:
-        log.exception(f"Execption {e}")
-
-    return api_response.ok(contract="ret", ret="Failed download")
-
-
-@router.post("/uploadytdlpcookie")
-async def upload_yt_dlp_cookie(file: UploadFile = File(...)):
-    """上传 yt-dlp cookies"""
-    with open(config.yt_dlp_cookies_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    return api_response.ok(
-        {
-            "filename": file.filename,
-            "file_location": config.yt_dlp_cookies_path,
-        },
-        contract="ret",
-    )
-
-
-@router.post("/uploadmusic")
-async def upload_music(playlist: str = Form(...), file: UploadFile = File(...)):
-    """上传音乐文件到当前播放列表对应的目录"""
-    try:
-        # 选择目标目录：优先尝试由播放列表中已有歌曲推断目录
-        dest_dir = config.music_path
-        # 特殊歌单映射
-        if playlist == "下载":
-            dest_dir = config.download_path
-        elif playlist == "其他":
-            dest_dir = config.music_path
-        else:
-            # 如果播放列表中存在歌曲，从其中任意一首推断目录
-            musics = xiaomusic.music_list.get(playlist, [])
-            if musics and len(musics) > 0:
-                first = musics[0]
-                filepath = xiaomusic.music_library.all_music.get(first, "")
-                if filepath:
-                    dest_dir = os.path.dirname(filepath)
-
-        # 确保目录存在
-        if not os.path.exists(dest_dir):
-            os.makedirs(dest_dir, exist_ok=True)
-
-        # 保存文件，避免路径穿越
-        filename = os.path.basename(file.filename)
-        if filename == "":
-            raise HTTPException(status_code=400, detail="Invalid filename")
-
-        dest_path = os.path.join(dest_dir, filename)
-        # 避免覆盖已有文件，简单地添加序号后缀
-        base, ext = os.path.splitext(filename)
-        counter = 1
-        while os.path.exists(dest_path):
-            filename = f"{base}_{counter}{ext}"
-            dest_path = os.path.join(dest_dir, filename)
-            counter += 1
-
-        with open(dest_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        # 修复权限并刷新列表索引
-        try:
-            chmoddir(dest_dir)
-        except Exception:
-            pass
-
-        # 重新生成音乐列表索引
-        try:
-            xiaomusic.music_library.gen_all_music_list()
-        except Exception:
-            pass
-
-        return api_response.ok({"filename": filename}, contract="ret")
-    except HTTPException:
-        raise
-    except Exception as e:
-        log.exception(f"upload music failed: {e}")
-        raise HTTPException(status_code=500, detail="Upload failed") from e
 
 
 def safe_redirect(url):

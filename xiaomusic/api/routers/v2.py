@@ -20,7 +20,7 @@ from xiaomusic.api.models.v2 import (
     StateV2Response,
     VolumeRequest,
 )
-from xiaomusic.api.routers import v1
+from xiaomusic.api.routers import v2_events as v1
 from xiaomusic.api.routers.v1_shared import (
     _api_ok,
     _api_response,
