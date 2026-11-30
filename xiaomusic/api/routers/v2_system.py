@@ -16,7 +16,8 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 from xiaomusic.api.models.v2 import SourceToggleRequest
-from xiaomusic.api.routers import system, v1
+from xiaomusic.api.routers import system
+from xiaomusic.api.routers import v2_queries as v1
 from xiaomusic.api.routers.v1_shared import (
     _DIAG_METHOD_MAP,
     _api_ok,

@@ -23,7 +23,7 @@ def test_primary_entry_docs_recommend_current_auth_paths() -> None:
     auth_spec = (repo / "docs" / "spec" / "auth" / "auth_runtime_recovery.md").read_text(
         encoding="utf-8"
     )
-    assert "/api/admin/v1/auth/status" in auth_spec
-    assert "/api/internal/diagnostics/auth_state" in auth_spec
+    assert "/api/v2/auth" in auth_spec
+    assert "/api/v2/diagnostics" in auth_spec
     assert "TokenStore" in auth_spec
     assert "auth.json" in auth_spec

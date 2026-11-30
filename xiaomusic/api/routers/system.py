@@ -9,7 +9,6 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import asdict
 
 from fastapi import (
     APIRouter,
@@ -33,7 +32,6 @@ from starlette.background import (
     BackgroundTask,
 )
 
-from xiaomusic import __version__
 from xiaomusic.api import response as api_response
 from xiaomusic.api.dependencies import (
     config,
@@ -41,24 +39,14 @@ from xiaomusic.api.dependencies import (
     verification,
     xiaomusic,
 )
-from xiaomusic.api.routers.v1_shared import (
-    cached_runtime_auth_ready,
-    configured_device_snapshot,
-)
+from xiaomusic.api.routers.v1_shared import cached_runtime_auth_ready
 from xiaomusic.diagnostics import build_runtime_diagnostics_view
 from xiaomusic.qrcode_login import MiJiaAPI
 from xiaomusic.speaker_client import SpeakerClient
-from xiaomusic.utils.system_utils import (
-    deepcopy_data_no_sensitive_info,
-    get_latest_version,
-    restart_xiaomusic,
-    update_version,
-)
 
 router = APIRouter(dependencies=[Depends(verification)])
 
 
-@router.get("/diagnostics")
 async def diagnostics():
     """Unified startup/self-check diagnostics summary."""
     auth_payload = await _build_auth_status_payload()
@@ -96,13 +84,7 @@ async def read_index():
     return RedirectResponse(url="/webui/", status_code=302)
 
 
-@router.get("/debug/api-v1")
-async def debug_api_v1_index():
-    """API v1 调试页入口。"""
-    return RedirectResponse(url="/webui/#/debug/api-v1", status_code=302)
-
 # Internal API - 仅供 WebUI/内部认证流程使用，不承诺兼容性。
-@router.get("/api/get_qrcode")
 async def get_qrcode():
     """生成小米账号扫码登录用二维码，返回 base64 图片 URL。"""
     global qrcode_login_task
@@ -208,45 +190,6 @@ async def get_logint_status(api: MiJiaAPI, lp: str):
     except Exception as e:
         qrcode_login_error = str(e)
         log.exception("refresh auth after qrcode login failed: %s", e)
-
-@router.get("/getversion")
-def getversion():
-    """获取版本"""
-    log.debug("getversion %s", __version__)
-    return api_response.ok({"version": __version__}, contract="raw")
-
-
-@router.get("/getsetting")
-async def getsetting(need_device_list: bool = False):
-    """获取设置"""
-    config_data = xiaomusic.getconfig()
-    data = asdict(config_data)
-    data["httpauth_password"] = "******"
-    data.update(_jellyfin_login_fields())
-
-    def _token_valid(j: dict) -> bool:
-        # Current short session is usable and its related persistent fields are present.
-        st = j.get("serviceToken") or j.get("yetAnotherServiceToken")
-        return bool(j.get("userId") and j.get("passToken") and j.get("ssecurity") and st)
-
-    # auth token may come from env or file; prefer token_store when available
-    token_available = False
-    try:
-        ts = getattr(xiaomusic, "token_store", None)
-        if ts is not None:
-            j = ts.get()
-        else:
-            j = {}
-        token_available = _token_valid(j)
-    except Exception:
-        token_available = False
-    runtime_ready = await _runtime_auth_ready()
-    data["auth_token_available"] = token_available
-    data["auth_runtime_ready"] = runtime_ready
-    if need_device_list:
-        data["device_list"] = configured_device_snapshot(xiaomusic)
-    return api_response.ok(data, contract="raw")
-
 
 async def _build_auth_status_payload() -> dict:
     global qrcode_login_task
@@ -372,7 +315,6 @@ async def _build_auth_status_payload() -> dict:
 
 
 # Internal API - 仅供 WebUI/内部认证流程使用，不承诺兼容性。
-@router.get("/api/auth/status")
 async def auth_status():
     return api_response.ok(
         await _build_auth_status_payload(),
@@ -381,7 +323,6 @@ async def auth_status():
 
 
 # Internal API - 仅供 WebUI/内部认证流程使用，不承诺兼容性。
-@router.post("/api/auth/logout")
 async def auth_logout():
     """退出认证登录并删除本地 token 文件。
 
@@ -453,7 +394,6 @@ async def auth_logout():
 
 
 # Internal API - 仅供 WebUI/内部认证流程使用，不承诺兼容性。
-@router.post("/api/auth/refresh")
 async def auth_refresh():
     """手动触发认证运行时重载（从磁盘重新装载 auth.json 并重建会话）。"""
     am = getattr(xiaomusic, "auth_manager", None)
@@ -489,11 +429,6 @@ async def auth_refresh():
         )
 
 
-@router.post("/api/auth/refresh_runtime")
-async def auth_refresh_runtime():
-    """显式认证运行时重载入口，行为与 /api/auth/refresh 一致。"""
-    return await auth_refresh()
-
 
 def _jellyfin_client():
     service = getattr(xiaomusic, "online_music_service", None)
@@ -522,12 +457,10 @@ def _drop_jellyfin_secret_fields(data: dict) -> None:
         data.pop(key, None)
 
 
-@router.get("/api/jellyfin/status")
 async def jellyfin_status():
     return api_response.ok(_jellyfin_login_fields(), contract="raw")
 
 
-@router.post("/api/jellyfin/login")
 async def jellyfin_login(request: Request):
     """Username/password login. The password is used once and never stored,
     logged, or returned."""
@@ -561,7 +494,6 @@ async def jellyfin_login(request: Request):
     return api_response.ok({**_jellyfin_login_fields(), "sync": sync}, contract="raw")
 
 
-@router.post("/api/jellyfin/logout")
 async def jellyfin_logout():
     client = _jellyfin_client()
     if client is not None:
@@ -666,7 +598,6 @@ async def experiment_speaker(request: Request):
     raise HTTPException(status_code=400, detail="unknown op")
 
 
-@router.post("/api/jellyfin/sync")
 async def jellyfin_sync():
     ret = await xiaomusic.online_music_service.sync_jellyfin_music_lists()
     if ret.get("success"):
@@ -674,85 +605,6 @@ async def jellyfin_sync():
     raise HTTPException(status_code=400, detail=ret.get("error", "sync failed"))
 
 
-@router.post("/savesetting")
-async def savesetting(request: Request):
-    """保存设置"""
-    try:
-        data_json = await request.body()
-        data = json.loads(data_json.decode("utf-8"))
-        debug_data = deepcopy_data_no_sensitive_info(data)
-        log.info(f"saveconfig: {debug_data}")
-        config_obj = xiaomusic.getconfig()
-        if (
-            data.get("httpauth_password") == "******"
-            or data.get("httpauth_password", "") == ""
-        ):
-            data["httpauth_password"] = config_obj.httpauth_password
-
-        _drop_jellyfin_secret_fields(data)
-        await xiaomusic.saveconfig(data)
-
-        # 重置 HTTP 服务器配置
-        from xiaomusic.api.app import app
-        from xiaomusic.api.dependencies import reset_http_server
-
-        reset_http_server(app)
-
-        return api_response.ok("save success", contract="raw")
-    except json.JSONDecodeError as err:
-        raise HTTPException(status_code=400, detail="Invalid JSON") from err
-
-
-@router.post("/api/system/modifiysetting")
-async def modifiysetting(request: Request):
-    """修改部分设置"""
-    try:
-        data_json = await request.body()
-        data = json.loads(data_json.decode("utf-8"))
-        debug_data = deepcopy_data_no_sensitive_info(data)
-        log.info(f"modifiysetting: {debug_data}")
-
-        config_obj = xiaomusic.getconfig()
-
-        # 处理密码字段，如果是 ****** 或空字符串则保持原值
-        if "httpauth_password" in data and (
-            data["httpauth_password"] == "******" or data["httpauth_password"] == ""
-        ):
-            data["httpauth_password"] = config_obj.httpauth_password
-
-        _drop_jellyfin_secret_fields(data)
-
-        # 检查是否有HTTP服务器相关配置被修改
-        has_http_config_changed = any(
-            config_obj.is_http_server_config(key) for key in data.keys()
-        )
-
-        # 更新配置
-        config_obj.update_config(data)
-
-        # 如果有HTTP配置变更，重置HTTP服务器
-        if has_http_config_changed:
-            from xiaomusic.api.app import app
-            from xiaomusic.api.dependencies import reset_http_server
-
-            reset_http_server(app)
-            log.info("HTTP server configuration has been reset")
-
-        # 保存配置到文件
-        xiaomusic.save_cur_config()
-
-        return api_response.ok(
-            {"message": "Configuration updated successfully"},
-            contract="success_error",
-        )
-    except json.JSONDecodeError as err:
-        raise HTTPException(status_code=400, detail="Invalid JSON") from err
-    except Exception as err:
-        log.error(f"Error updating configuration: {err}")
-        raise HTTPException(status_code=500, detail=str(err)) from err
-
-
-@router.get("/downloadlog")
 def downloadlog():
     """下载日志"""
     file_path = config.log_file
@@ -782,33 +634,6 @@ def downloadlog():
             ) from e
     else:
         return api_response.ok({"message": "File not found."}, contract="raw")
-
-
-@router.get("/latestversion")
-async def latest_version():
-    """获取最新版本"""
-    version = await get_latest_version("xiaomusic")
-    if version:
-        return api_response.ok({"version": version}, contract="ret")
-    else:
-        return api_response.ok(contract="ret", ret="Fetch version failed")
-
-
-@router.post("/updateversion")
-async def updateversion(version: str = "", lite: bool = True):
-    """更新版本"""
-    import asyncio
-
-    try:
-        ret = await update_version(config, version, lite)
-    except Exception as e:
-        return api_response.ok(contract="ret", ret=str(e))
-
-    if ret != "OK":
-        return api_response.ok(contract="ret", ret=ret)
-
-    asyncio.create_task(restart_xiaomusic())
-    return api_response.ok(contract="ret")
 
 
 @router.get("/docs", include_in_schema=False)

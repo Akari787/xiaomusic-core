@@ -113,8 +113,8 @@ async def test_online_plugin_errors_are_stable_and_does_not_leak_item():
         await plugin.resolve(MediaRequest(request_id="rid", query=token, source_hint="online_plugin"))
 
 
-def test_search_token_round_trips_through_v1_play_and_facade_after_registry_reload(monkeypatch, tmp_path):
-    from xiaomusic.api.routers import v1
+def test_search_token_round_trips_through_v2_play_and_facade_after_registry_reload(monkeypatch, tmp_path):
+    from xiaomusic.api.routers import v2, v2_queries, v2_system
 
     raw_item = {"platform": "qq", "id": "media-roundtrip", "title": "Round Trip"}
     calls = []
@@ -168,22 +168,19 @@ def test_search_token_round_trips_through_v1_play_and_facade_after_registry_relo
     xm = _XM()
     facade = PlaybackFacade(xm)
     app = FastAPI()
-    app.include_router(v1.router)
-    monkeypatch.setattr(v1, "_get_xiaomusic", lambda: xm)
-    monkeypatch.setattr(v1, "_get_facade", lambda: facade)
+    app.include_router(v2.router)
+    app.include_router(v2_system.router)
+    monkeypatch.setattr(v2, "_get_xiaomusic", lambda: xm)
+    monkeypatch.setattr(v2, "_get_facade", lambda: facade)
+    monkeypatch.setattr(v2_queries, "_get_xiaomusic", lambda: xm)
     client = TestClient(app)
 
-    search_response = client.get("/api/v1/search/online", params={"keyword": "round-trip"})
-    token = search_response.json()["data"]["items"][0]["play_reference"]["query"]
-    assert token.startswith("opq_")
+    search_response = client.get("/api/v2/search", params={"q": "round-trip"})
+    token = search_response.json()["data"]["items"][0]["id"]
+    assert token.startswith("online:opq_")
 
-    play_payload = {
-        "device_id": "did-roundtrip",
-        "query": token,
-        "source_hint": "online_plugin",
-        "options": {"title": "Round Trip", "media_id": "opm-roundtrip"},
-    }
-    first = client.post("/api/v1/play", json=play_payload)
+    play_payload = {"target": token}
+    first = client.post("/api/v2/devices/did-roundtrip/play", json=play_payload)
     assert first.status_code == 200
     assert first.json()["code"] == 0
     assert calls == [raw_item]
@@ -193,7 +190,7 @@ def test_search_token_round_trips_through_v1_play_and_facade_after_registry_relo
     version_before_reload = manager.registry_version
     manager.reload_plugins()
     assert manager.registry_version > version_before_reload
-    second = client.post("/api/v1/play", json=play_payload)
+    second = client.post("/api/v2/devices/did-roundtrip/play", json=play_payload)
     assert second.status_code == 200
     assert second.json()["code"] == 0
     assert calls == [raw_item, raw_item]

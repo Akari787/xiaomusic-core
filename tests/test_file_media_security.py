@@ -70,14 +70,12 @@ def test_production_assembly_keeps_media_public_and_management_private(monkeypat
     assert client.get("/picture/missing.jpg").status_code == 404
     # Speaker stream addresses are anonymous; unsigned ones are just unknown.
     assert client.get("/stream/v1/d/1/0/local/eA?sig=bad").status_code in (404, 503)
-    assert client.get("/api/js-plugins").status_code == 401
+    assert client.get("/api/v2/system/status").status_code == 401
+    assert client.get("/api/proxy/plugin-url", params={"data": "e30="}).status_code == 401
 
     management_requests = [
-        ("post", "/api/file/cleantempdir", {}),
-        ("post", "/downloadplaylist", {}),
-        ("post", "/downloadonemusic", {}),
-        ("post", "/uploadytdlpcookie", {"files": {"file": ("x.txt", b"x")}}),
-        ("post", "/uploadmusic", {"data": {"playlist": "其他"}, "files": {"file": ("x.mp3", b"x")}}),
+        ("post", "/api/v2/system/clean-temp", {}),
+        ("post", "/api/v2/library/refresh", {}),
     ]
     for method, path, kwargs in management_requests:
         assert getattr(client, method)(path, **kwargs).status_code == 401, path

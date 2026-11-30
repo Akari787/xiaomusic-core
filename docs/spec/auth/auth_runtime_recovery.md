@@ -260,16 +260,11 @@ verify.result = failed
 
 管理状态：
 
-- `/api/admin/v1/auth/status`
+- `GET /api/v2/auth`
 
-调试状态（Internal API，不进入公开 schema）：
+调试状态（公开诊断视图中的 `data.auth_debug`）：
 
-- `/api/internal/diagnostics/auth_state`
-- `/api/internal/diagnostics/auth_recovery_state`
-- `/api/internal/diagnostics/auth_runtime_reload_state`
-- `/api/internal/diagnostics/auth_short_session_rebuild_state`
-
-v1.1.x 仍注册 `/api/v1/auth/status` 与同名 `/api/v1/debug/*` 弃用兼容入口；新代码和运维脚本不得继续依赖。
+- `GET /api/v2/diagnostics`，含 `auth_state`、`auth_recovery_state`、`auth_runtime_reload_state`、`auth_short_session_rebuild_state`。
 
 调试接口必须能区分：
 

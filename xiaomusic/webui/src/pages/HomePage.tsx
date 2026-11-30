@@ -1582,7 +1582,7 @@ export function HomePage() {
         // When a playlist session with shuffle snapshot is active,
         // use device-level next/prev to consume the existing snapshot.
         // Do NOT call playPlaylistTrack — that would trigger a new
-        // POST /api/v1/play which destroys the shuffle snapshot.
+        // A new play request would destroy the shuffle snapshot.
         const out = action === "previous" ? await apiPrevious(did) : await apiNext(did);
         if (isApiOk(out)) {
           setMessage(okText);
@@ -2747,7 +2747,7 @@ export function HomePage() {
                   <span className="material-icons">folder_delete</span>
                   <span>清空临时目录</span>
                 </button>
-                <a href="/downloadlog" target="_blank" rel="noreferrer">
+                <a href="/api/v2/diagnostics/log" target="_blank" rel="noreferrer">
                   <button>
                     <span className="material-icons">download</span>
                     <span>下载日志文件</span>

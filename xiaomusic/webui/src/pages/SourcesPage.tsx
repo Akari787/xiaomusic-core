@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { apiErrorText, isApiOk } from "../services/v1Api";
+import { apiErrorText, isApiOk } from "../services/api";
 import {
   disableSource,
   enableSource,

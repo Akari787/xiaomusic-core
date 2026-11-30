@@ -7,7 +7,7 @@ import {
   selectProgressAnchor,
   PROGRESS_BASELINE_TTL_MS,
 } from "./progress";
-import type { PlayerStateData } from "./v1Api";
+import type { PlayerStateData } from "./api";
 
 const state = (overrides: Partial<PlayerStateData> = {}): PlayerStateData => ({
   device_id: "did-a",

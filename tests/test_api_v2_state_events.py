@@ -1,4 +1,4 @@
-"""v2 state projection and SSE: v1 player events plus v2-only config changes."""
+"""v2 state projection and SSE: player events plus config changes."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from xiaomusic.api.routers import v1, v2
+from xiaomusic.api.routers import v2
+from xiaomusic.api.routers import v2_events as v1
 from xiaomusic.events import DEVICE_CONFIG_CHANGED, PLAYER_STATE_CHANGED, EventBus
 from xiaomusic.playback.runtime_state import (
     FailureState,
@@ -156,7 +157,7 @@ async def test_events_reuse_player_channel_and_push_config_changes(monkeypatch):
         assert len(xm.event_bus._subscribers[PLAYER_STATE_CHANGED]) == 1
         assert len(xm.event_bus._subscribers[DEVICE_CONFIG_CHANGED]) == 1
 
-        # Config change alone leaves the v1 revision unchanged, yet v2 emits.
+        # Config change leaves the facade revision unchanged, yet v2 emits.
         player.device.play_type = 2
         xm.event_bus.publish(DEVICE_CONFIG_CHANGED)
         config_event = await asyncio.wait_for(anext(iterator), timeout=2)

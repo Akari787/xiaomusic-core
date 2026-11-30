@@ -1,17 +1,13 @@
 import { useEffect, useState } from "react";
 
 import { HomePage } from "./pages/HomePage";
-import { ApiV1DebugPage } from "./pages/ApiV1DebugPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { SourcesPage } from "./pages/SourcesPage";
 
-type RouteKey = "home" | "debug-api-v1" | "diagnostics" | "sources";
+type RouteKey = "home" | "diagnostics" | "sources";
 
 function getRouteFromLocation(): RouteKey {
   const pathname = window.location.pathname.replace(/\/+$/, "");
-  if (pathname.endsWith("/debug/api-v1")) {
-    return "debug-api-v1";
-  }
   if (pathname.endsWith("/diagnostics")) {
     return "diagnostics";
   }
@@ -19,9 +15,6 @@ function getRouteFromLocation(): RouteKey {
     return "sources";
   }
   const hash = window.location.hash || "";
-  if (hash === "#/debug/api-v1" || hash === "#debug/api-v1") {
-    return "debug-api-v1";
-  }
   if (hash === "#/diagnostics" || hash === "#diagnostics") {
     return "diagnostics";
   }
@@ -39,10 +32,6 @@ export function App() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
-
-  if (route === "debug-api-v1") {
-    return <ApiV1DebugPage />;
-  }
 
   if (route === "diagnostics") {
     return <DiagnosticsPage />;
@@ -72,9 +61,6 @@ export function App() {
         </a>
         <a href="/webui/#/diagnostics" style={{ color: "#666" }}>
           诊断页
-        </a>
-        <a href="/webui/#/debug/api-v1" style={{ color: "#666" }}>
-          API v1 调试页
         </a>
       </div>
     </>

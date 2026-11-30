@@ -396,9 +396,9 @@ def _sources_area(config, xiaomusic) -> dict[str, Any]:
 
 def _get_device_reachability_cache() -> dict[str, Any]:
     try:
-        from xiaomusic.api.routers import v1
+        from xiaomusic.api.routers import v1_shared
 
-        facade = getattr(v1, "_facade", None)
+        facade = getattr(v1_shared, "_facade", None)
         core = getattr(facade, "_core_coordinator", None)
         registry = getattr(core, "_device_registry", None)
         cache = getattr(registry, "_reachability", None)

@@ -14,7 +14,7 @@ describe("apiClient status-aware GET timeout", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const pending = apiGetJsonWithStatus("/api/v1/player/state?device_id=did-1", { timeoutMs: 8000 });
+    const pending = apiGetJsonWithStatus("/api/v2/devices/did-1/state", { timeoutMs: 8000 });
     await vi.advanceTimersByTimeAsync(8000);
 
     await expect(pending).resolves.toEqual({ status: 0, ok: false, data: {} });

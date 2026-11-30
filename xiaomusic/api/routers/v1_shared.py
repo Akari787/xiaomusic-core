@@ -1,16 +1,7 @@
-"""Shared helpers and handler logic for v1, admin, and diagnostics routers.
-
-Contains:
-- Shared facade/manager access (single source of truth — no duplicate facades)
-- Shared source-service functions for sources/admin routes
-- Shared diagnostics query functions for debug/diagnostics routes
-- Shared auth-status query function
-- Error mapping helpers
-"""
+"""Shared helpers for the v2 API: facade, sources, diagnostics and errors."""
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import Any
 from uuid import uuid4
@@ -25,8 +16,6 @@ from xiaomusic.core.errors import (
     TransportError,
 )
 from xiaomusic.playback.facade import PlaybackFacade
-
-LOG = logging.getLogger("xiaomusic.api.v1_shared")
 
 # ── Single facade instance (no other module may create its own) ────────
 _facade: PlaybackFacade | None = None
@@ -80,18 +69,6 @@ def _bad_request(
     if allowed:
         data["allowed"] = allowed
     return ApiError(code=40001, message=message, data=data, request_id=request_id)
-
-
-def _require_device(device_id: str, request_id: str):
-    xm = _get_xiaomusic()
-    if not xm.did_exist(device_id):
-        raise ApiError(
-            code=40004,
-            message="device not found",
-            data={"error_code": "E_DEVICE_NOT_FOUND", "stage": "request"},
-            request_id=request_id,
-        )
-    return xm
 
 
 # ── Error mapping ──────────────────────────────────────────────────────
@@ -308,7 +285,7 @@ async def _runtime_auth_ready_v1() -> bool:
     return cached_runtime_auth_ready()
 
 
-# ── Shared service functions (used by old AND new routes) ──────────────
+# ── v2 services ─────────────────────────────────────────────────────────
 
 def sources_list_svc() -> dict[str, Any]:
     """Core logic for GET /api/.../sources — returns data dict (not envelope)."""
