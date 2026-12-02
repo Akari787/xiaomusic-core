@@ -26,8 +26,6 @@ jobs:
             arch: amd64
           - platform: linux/arm64
             arch: arm64
-          - platform: linux/arm/v7
-            arch: arm-v7
     steps:
       - name: Checkout tag
         uses: actions/checkout@v5
