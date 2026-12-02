@@ -186,6 +186,18 @@ def test_playlist_only_uses_remembered_member_or_first(library):
     assert (second.query, first.query) == ("B", "A")
 
 
+def test_playlist_only_in_random_mode_starts_at_random_member(library, monkeypatch):
+    import xiaomusic.playback.target_router as target_router
+
+    monkeypatch.setattr(target_router.random, "choice", lambda members: members[-1])
+    route = route_target(
+        None, "L", music_library=library, remembered_tracks={"L": "A"}, shuffle=True
+    )
+    assert route.query == "B"
+    assert route.item_id == "item-b"
+    assert route.playlist_index == 1
+
+
 def test_missing_playlist_is_404(library):
     with pytest.raises(TargetRouteError) as exc:
         route_target(None, "absent", music_library=library)

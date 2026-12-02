@@ -7,6 +7,7 @@ request reaches the facade/coordinator.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
@@ -90,11 +91,15 @@ def route_target(
     music_library: Any,
     remembered_tracks: dict[str, str] | None = None,
     online_references: Any = None,
+    shuffle: bool = False,
 ) -> TargetRoute:
     """Validate target/playlist and return inputs for the existing play chain.
 
     A missing library entity, playlist, or song name is never silently
     reinterpreted as an unrelated URL or standalone track.
+
+    With only a playlist, ``shuffle`` (the device is in random mode) starts at
+    a random member; otherwise at the remembered member or the first one.
     """
     target = str(target or "").strip()
     playlist = str(playlist or "").strip()
@@ -117,7 +122,10 @@ def route_target(
     entity_id = ""
     selected: dict[str, Any] | None = None
 
-    if not target:
+    if not target and shuffle:
+        selected = random.choice(members)
+        target = str(selected.get("entity_id") or _member_name(selected))
+    elif not target:
         remembered = str((remembered_tracks or {}).get(playlist) or "").strip()
         selected = next(
             (

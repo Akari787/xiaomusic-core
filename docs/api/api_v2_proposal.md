@@ -128,7 +128,7 @@ Akari 的方针（2026-11-23）：**有必要就重新设计，不为兼容保�
 ```
 POST /api/v2/devices/{device_id}/play
 {
-  "target": "<要播的东西>",     // 可选（只给 playlist 时从记住的位置继续）
+  "target": "<要播的东西>",     // 可选（只给 playlist 时：随机模式从随机一首开始，否则从记住的位置继续）
   "playlist": "OTS",           // 可选
   "dry_run": false             // 可选：只返回路由结果，不播放（取代 /resolve）
 }
@@ -150,7 +150,7 @@ POST /api/v2/devices/{device_id}/play
 | 请求 | 行为 |
 |---|---|
 | `target` + `playlist` | 从 `target` 在歌单中的位置开始，按队列播放该歌单 |
-| 只有 `playlist` | 从该歌单记住的位置（没有则第一首）开始按队列播放 |
+| 只有 `playlist` | 随机模式从歌单里随机一首开始；其他模式从该歌单记住的位置（没有则第一首）开始按队列播放 |
 | 只有 `target` | 单独播放这一首/这个链接 |
 
 `target` 不在 `playlist` 里时返回错误，不静默改成单独播放。
@@ -201,7 +201,7 @@ POST /api/v2/devices/{device_id}/play
   - http(s) URL → **不在这里分类**：交给来源注册表现有的插件 `can_resolve` 顺序判断（视频网站、Jellyfin 主机、直链）。`.m3u8` / `.m3u` 当前归直链；电台分类以后单独实现。
   - 本地路径 / 文件名 → `local_library`。
   - 其余 → 按歌名在曲库模糊查找，找不到返回 404。
-  - `playlist`：歌单不存在返回 404；`target` 不在歌单里返回 400（不静默改成单独播放）；只给 `playlist` 时从歌单记住的位置开始（`playlist2music`，没有则第一首）。
+  - `playlist`：歌单不存在返回 404；`target` 不在歌单里返回 400（不静默改成单独播放）；只给 `playlist` 时：随机模式从随机一首开始；其他模式从歌单记住的位置开始（`playlist2music`，没有则第一首）。
   - 输出一个路由结果（来源提示、查询串、实体 ID、标题、歌单名），由外观层转成现有的 `MediaRequest` 交给 coordinator。**不改 coordinator 和设备层**。
 - 外观层新增 `play_target(device_id, route)` / `resolve_target(route)`，内部复用 `play` / `resolve` 现有的 `MediaRequest` 构造，v1 的 `play` 暂时保留。
 - 状态：`GET /devices/{id}/state` 把 `build_player_state_snapshot` 的结果映射成第 4.2 节的格式（只有一种写法）；`up_next` 取设备 `DispatchedQueue.names` 里当前索引之后的最多 5 首（单首下发时为 `[]`）。`/events` 复用 v1 `player/stream` 的订阅机制，只换事件体格式。

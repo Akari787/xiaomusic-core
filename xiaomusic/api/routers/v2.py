@@ -126,13 +126,15 @@ def _error(exc: Exception, rid: str, *, operation: str = "operation") -> JSONRes
 def _selected_route(device_id: str, target: str | None, playlist: str | None):
     xm = _get_xiaomusic()
     device = xm.device_manager.devices.get(device_id)
-    remembered = getattr(getattr(device, "device", None), "playlist2music", {}) or {}
+    device_state = getattr(device, "device", None)
+    remembered = getattr(device_state, "playlist2music", {}) or {}
     return route_target(
         target,
         playlist,
         music_library=xm.music_library,
         remembered_tracks=remembered,
         online_references=getattr(xm, "_online_plugin_reference_store", None),
+        shuffle=getattr(device_state, "play_type", None) == PLAY_TYPE_RND,
     )
 
 
