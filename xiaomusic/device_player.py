@@ -129,6 +129,7 @@ class XiaoMusicDevice(
         # music_library 同步。不应自行修改，所有变更必须通过 music_library API 后再调用
         # update_playlist() 刷新。_get_playlist_names() 是从 _play_list_items 派生的只读视图。
         self._play_list_items = []
+        self._play_list_name: str | None = None  # 当前快照来自哪个歌单
         self._current_index = -1  # 当前歌曲在播放列表中的索引
 
         # Queue dispatch (ADR-0007 step 3): the window last sent to the speaker

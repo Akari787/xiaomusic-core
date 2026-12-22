@@ -573,9 +573,9 @@ class XiaoMusic:
 
     # 更新每个设备的歌单
     def update_all_playlist(self):
-        """更新每个设备的歌单"""
+        """曲库刷新后更新每个设备的歌单（随机模式保留当前打乱顺序）"""
         for device in self.device_manager.devices.values():
-            device.update_playlist()
+            device.update_playlist(preserve_order=True)
 
     # 获取音量
     async def get_volume(self, did="", **kwargs):

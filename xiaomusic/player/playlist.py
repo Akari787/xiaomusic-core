@@ -169,8 +169,49 @@ class PlaylistMixin:
             "playlist_name": str(getattr(self.device, "cur_playlist", "") or ""),
         }
 
-    def update_playlist(self):
-        """初始化/更新播放列表"""
+    @staticmethod
+    def _playlist_item_key(item: dict[str, str]) -> str:
+        for field in ("item_id", "entity_id", "display_name"):
+            value = str(item.get(field) or "")
+            if value:
+                return f"{field}:{value}"
+        return ""
+
+    def _merge_shuffled_order(
+        self, fresh_items: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
+        """Keep the current random order across a library refresh.
+
+        The speaker holds a window of this list by index, so reshuffling it
+        under a playing queue makes the next track look stale and gets it cut
+        (2026-12-22, every 30-minute Jellyfin sync). Tracks still present keep
+        their order (with the refreshed item data), removed ones drop out, and
+        new ones are shuffled and appended so no kept track moves forward or
+        back because of an insertion.
+        """
+        fresh_by_key: dict[str, dict[str, str]] = {}
+        unkeyed: list[dict[str, str]] = []
+        for item in fresh_items:
+            key = self._playlist_item_key(item)
+            if key and key not in fresh_by_key:
+                fresh_by_key[key] = item
+            else:
+                unkeyed.append(item)
+        merged: list[dict[str, str]] = []
+        for old in self._play_list_items:
+            item = fresh_by_key.pop(self._playlist_item_key(old), None)
+            if item is not None:
+                merged.append(item)
+        added = list(fresh_by_key.values()) + unkeyed
+        random.shuffle(added)
+        return merged + added
+
+    def update_playlist(self, *, preserve_order: bool = False):
+        """初始化/更新播放列表
+
+        preserve_order=True：曲库刷新（Jellyfin 同步、刷新列表等）时，随机模式下
+        保留当前打乱顺序，不重新打乱。切歌单、切播放模式仍然重新打乱。
+        """
         # 没有重置 list 且非初始化
         if self.device.cur_playlist not in self.xiaomusic.music_library.music_list:
             self.device.cur_playlist = "全部"
@@ -178,7 +219,21 @@ class PlaylistMixin:
         list_name = self.device.cur_playlist
         playlist_items = self._build_playlist_runtime_items(list_name)
 
-        if self.device.play_type == PLAY_TYPE_RND:
+        keep_order = (
+            preserve_order
+            and (
+                self.device.play_type == PLAY_TYPE_RND
+                or bool(getattr(self, "_playlist_session_shuffled", False))
+            )
+            and bool(self._play_list_items)
+            and getattr(self, "_play_list_name", None) == list_name
+        )
+        if keep_order:
+            playlist_items = self._merge_shuffled_order(playlist_items)
+            self.log.info(
+                f"保留打乱顺序 {list_name} {list2str([item.get('display_name', '') for item in playlist_items], self.config.verbose)}"
+            )
+        elif self.device.play_type == PLAY_TYPE_RND:
             random.shuffle(playlist_items)
             self.log.info(
                 f"随机打乱 {list_name} {list2str([item.get('display_name', '') for item in playlist_items], self.config.verbose)}"
@@ -193,6 +248,7 @@ class PlaylistMixin:
             )
 
         self._play_list_items = playlist_items
+        self._play_list_name = list_name
         self._set_runtime_track_reference(
             playlist_name=list_name,
             display_name=str(
@@ -418,6 +474,7 @@ class PlaylistMixin:
                 f"external_url playlist shuffled {playlist_name} {list2str([item.get('display_name', '') for item in playlist_items], self.config.verbose)}"
             )
         self._play_list_items = playlist_items
+        self._play_list_name = playlist_name
         self._set_runtime_track_reference(
             playlist_name=playlist_name,
             display_name=music_name,

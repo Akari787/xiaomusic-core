@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from xiaomusic.const import PLAY_TYPE_ONE, PLAY_TYPE_SEQ, PLAY_TYPE_SIN
+from xiaomusic.const import PLAY_TYPE_ONE, PLAY_TYPE_RND, PLAY_TYPE_SEQ, PLAY_TYPE_SIN
 from xiaomusic.events import PLAYER_STATE_CHANGED
 from xiaomusic.playback.runtime_state import PlaybackPhase
 
@@ -340,3 +340,49 @@ async def test_start_is_confirmed_by_the_fetch_and_a_missing_fetch_is_retried(
         assert rig.state().phase == PlaybackPhase.PLAYING
     finally:
         await rig.close()
+
+
+EIGHT = {"L": ["a", "b", "c", "d", "e", "f", "g", "h"]}
+
+
+@pytest.mark.asyncio
+async def test_library_refresh_keeps_the_random_order_under_a_playing_queue(
+    monkeypatch, tmp_path
+):
+    """The 30-minute Jellyfin sync refreshes every device playlist. In random
+    mode that reshuffled the list under the window already on the speaker, so
+    the next track looked stale and was cut for a random one (prod,
+    2026-12-20/22). A refresh must keep the order the speaker is playing."""
+    import random
+
+    saved = random.getstate()
+    random.seed(1)
+    rig = build_rig(monkeypatch, tmp_path, playlists=EIGHT, play_type=PLAY_TYPE_RND, queue=True)
+    try:
+        await rig.play_url("a", "L")
+        await rig.wait_until(lambda: len(rig.speaker.heard()) >= 1, player_seconds=SONG)
+        dispatched = list(rig.speaker.queues()[0])
+
+        rig.player.update_playlist(preserve_order=True)  # what update_all_playlist does
+        await rig.wait_until(lambda: len(rig.speaker.heard()) >= 4, player_seconds=4 * SONG)
+        await rig.settle(5)
+
+        assert len(rig.speaker.queues()) == 1  # no resync dispatch
+        assert rig.speaker.heard()[:4] == dispatched[:4]
+        assert rig.player.get_cur_music() == dispatched[3]
+    finally:
+        await rig.close()
+        random.setstate(saved)
+
+
+def test_refresh_merge_keeps_order_drops_removed_and_appends_new():
+    from xiaomusic.player.playlist import PlaylistMixin
+
+    holder = PlaylistMixin()
+    holder._play_list_items = [{"display_name": n} for n in ["c", "a", "d", "b"]]
+    fresh = [{"display_name": n} for n in ["a", "b", "c", "e", "f"]]  # d removed, e/f new
+
+    merged = [i["display_name"] for i in holder._merge_shuffled_order(fresh)]
+
+    assert merged[:3] == ["c", "a", "b"]
+    assert sorted(merged[3:]) == ["e", "f"]
