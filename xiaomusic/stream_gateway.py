@@ -347,7 +347,7 @@ class StreamGateway:
             return LocalTarget(ref.item)
         if ref.source == SOURCE_JELLYFIN:
             client = self._jellyfin_client()
-            stream_url = getattr(client, "_stream_url", None)
+            stream_url = getattr(client, "gateway_stream_url", None)
             if client is None or not callable(stream_url) or not client.enabled():
                 raise LookupError("jellyfin not available")
             # Built with the current session token; the token never appears in

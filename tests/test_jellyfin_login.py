@@ -127,6 +127,27 @@ async def test_stream_url_carries_session_token(client):
 
 
 @pytest.mark.asyncio
+async def test_gateway_url_asks_jellyfin_for_the_original_file(client):
+    """stream.mp3 without static=true transcoded every track; the gateway
+    asks for the file as it is unless its container is unplayable."""
+    await client.login("akari", PASSWORD)
+    assert (
+        client.gateway_stream_url("item1")
+        == "http://jf:8096/Audio/item1/stream?static=true&api_key=tok-123"
+    )
+    client._remember_container({"Id": "item2", "Container": "flac"})
+    client._remember_container(
+        {"Id": "item3", "MediaSources": [{"Container": "mov,mp4,m4a,3gp,3g2,mj2"}]}
+    )
+    client._remember_container({"Id": "item4", "Container": "ape"})
+    assert "static=true" in client.gateway_stream_url("item2")
+    assert "stream.mp3" in client.gateway_stream_url("item3")  # m4a: transcoded
+    assert client.gateway_stream_url("item4") == (
+        "http://jf:8096/Audio/item4/stream.mp3?api_key=tok-123"
+    )
+
+
+@pytest.mark.asyncio
 async def test_wrong_password_is_auth_error_and_stores_nothing(client, tmp_path):
     _FakeSession.routes["/Users/AuthenticateByName"] = _Resp(401)
     with pytest.raises(JellyfinAuthError):

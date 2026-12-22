@@ -52,8 +52,8 @@ class _Jellyfin:
     def enabled(self):
         return True
 
-    def _stream_url(self, item_id):
-        return f"http://192.168.7.4:30013/Audio/{item_id}/stream.mp3?api_key={self.token}"
+    def gateway_stream_url(self, item_id):
+        return f"http://192.168.7.4:30013/Audio/{item_id}/universal?api_key={self.token}"
 
 
 def _gateway(tmp_path, *, base=BASE, library=None, jellyfin=None):
@@ -168,7 +168,7 @@ def test_jellyfin_resolves_with_the_current_token(tmp_path):
     url = gw.wrap("http://192.168.7.4:30013/Audio/abc/stream.mp3?api_key=old", did="d", queue="1", index=0)
     jf.token = "new"  # re-login after the address was issued
     target = gw.resolve(gw.verify(*_parts(url)))
-    assert target.url.endswith("/Audio/abc/stream.mp3?api_key=new")
+    assert target.url.endswith("/Audio/abc/universal?api_key=new")
 
 
 # ── request folding ─────────────────────────────────────────────────────

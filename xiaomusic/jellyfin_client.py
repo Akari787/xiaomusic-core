@@ -65,6 +65,8 @@ class JellyfinClient:
         self.config = config
         self.log = log
         self.auth_store = JellyfinAuthStore(config)
+        # Jellyfin item id -> container names, filled by searches and syncs.
+        self._item_containers: dict[str, set[str]] = {}
 
     def _session(self) -> dict:
         data = self.auth_store.load()
@@ -229,6 +231,59 @@ class JellyfinClient:
         ]
         return f"{path}?{urlencode(params)}"
 
+    # Containers served to the OH2P as they are. Others are transcoded to
+    # mp3. An AAC m4a plays, but the speaker does not move on to the next
+    # queue item when it ends, so only the fallback timer gets past it
+    # (test server, 2026-12-22): m4a stays transcoded.
+    SPEAKER_DIRECT_CONTAINERS = frozenset({"mp3", "flac", "wav"})
+
+    @staticmethod
+    def build_static_url(base_url: str, item_id: str, api_key: str) -> str:
+        """The original file, with Content-Length and Range support.
+
+        For the StreamGateway only: the server fetches this URL itself, so
+        the XiaoAi '&' rewrite (see build_stream_url) never touches it. The
+        universal endpoint was tried first and answers 401 to ``api_key``.
+        """
+        base = (base_url or "").rstrip("/")
+        params = [("static", "true"), ("api_key", api_key)]
+        return f"{base}/Audio/{item_id}/stream?{urlencode(params)}"
+
+    def _remember_container(self, item) -> None:
+        item_id = str(item.get("Id") or "")
+        if not item_id:
+            return
+        containers = [str(item.get("Container") or "")]
+        containers += [
+            str(ms.get("Container") or "") for ms in item.get("MediaSources") or []
+        ]
+        names = {
+            part.strip().lower()
+            for value in containers
+            for part in value.split(",")
+            if part.strip()
+        }
+        if names:
+            self._item_containers[item_id] = names
+
+    def needs_transcode(self, item_id: str) -> bool:
+        """True only for a container known to be one the speaker cannot play.
+        Unknown items (not seen in a sync yet) are served as they are."""
+        names = self._item_containers.get(str(item_id))
+        if not names:
+            return False
+        return not (names & self.SPEAKER_DIRECT_CONTAINERS)
+
+    def gateway_stream_url(self, item_id: str) -> str:
+        """Upstream URL the StreamGateway fetches for the speaker.
+
+        ``stream.mp3`` without ``static=true`` made Jellyfin transcode every
+        track, mp3 included (2026-12-22)."""
+        api_key = str(self._session().get("access_token") or "")
+        if self.needs_transcode(item_id):
+            return self.build_stream_url(self._base(), item_id, api_key)
+        return self.build_static_url(self._base(), item_id, api_key)
+
     def _stream_url(self, item_id, user_id="", force_transcode=False):
         base = self._base()
         # The speaker fetches the stream itself and cannot send headers, so the
@@ -267,6 +322,7 @@ class JellyfinClient:
             item_id = item.get("Id")
             if not item_id:
                 continue
+            self._remember_container(item)
             artists = item.get("Artists") or item.get("AlbumArtists") or []
             artist = artists[0] if artists else "Unknown"
             title = item.get("Name") or "Unknown"
@@ -330,6 +386,7 @@ class JellyfinClient:
             item_id = item.get("Id")
             if not item_id:
                 continue
+            self._remember_container(item)
             name = self._build_music_name(item, item_id_to_name, name_to_item_id)
             duration = 0
             runtime_ticks = item.get("RunTimeTicks")
